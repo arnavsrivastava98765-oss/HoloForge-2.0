@@ -1,0 +1,6 @@
+{
+  "name": "HoloForge",
+  "description": "Interactive 3D aerodynamic sculpt and wind-tunnel CAD studio with NACA presets, GPU airflow particles, live Cd telemetry, thermal and slicer shaders, MediaPipe hand tracking, voice commands, and binary STL export.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

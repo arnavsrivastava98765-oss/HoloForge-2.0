@@ -1,0 +1,448 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-void: #050608;
+  --color-obsidian: #0d0f14;
+  --color-hud: rgba(13, 15, 20, 0.92);
+  --color-titanium: #dce6f2;
+  --color-steel: #8fa7c7;
+  --color-tungsten: #e59a3c;
+  --color-cyan-stark: #8fa7c7;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-hero: "Syne", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --shadow-stark-glow:
+    0 24px 60px -18px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --shadow-stark-active:
+    0 1px 0 rgba(255, 255, 255, 0.14) inset,
+    0 8px 20px -8px rgba(0, 0, 0, 0.85);
+  --shadow-studio-panel:
+    0 32px 80px -20px rgba(0, 0, 0, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --surface-void: #050608;
+    --surface-panel: rgba(13, 15, 20, 0.92);
+    --surface-subpanel: rgba(18, 21, 28, 0.72);
+    --surface-recess: rgba(6, 7, 10, 0.88);
+    --ink-primary: #f2f5fa;
+    --ink-secondary: #a1adbf;
+    --ink-muted: #647082;
+    --accent-titanium: #dce6f2;
+    --accent-steel: #8fa7c7;
+    --accent-tungsten: #e59a3c;
+    --accent-emerald: #3ec98a;
+    --accent-crimson: #e05252;
+    --hairline: rgba(255, 255, 255, 0.085);
+    --hairline-strong: rgba(220, 230, 242, 0.22);
+    --spring-ease: linear(
+      0, 0.012 1%, 0.056 2%, 0.254 4.5%, 0.722 9%, 1.045 14%,
+      1.132 18%, 1.112 22%, 1.038 29%, 0.992 38%, 0.998 55%, 1
+    );
+  }
+
+  @media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
+    html[data-studio-cursor="active"],
+    html[data-studio-cursor="active"] * {
+      cursor: none !important;
+    }
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--surface-void);
+    color: var(--ink-primary);
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  canvas {
+    display: block;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer utilities {
+  .font-hero {
+    font-family: "Syne", "Plus Jakarta Sans", system-ui, sans-serif;
+  }
+  .font-serif {
+    font-family: "Instrument Serif", Georgia, serif;
+  }
+  .font-display {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+}
+
+@layer components {
+  /* Milled Space-Black anodized titanium blade with cursor-tracked brushed metallic rim sheen */
+  .studio-glass,
+  .stark-glass,
+  .titanium-blade {
+    position: relative;
+    background:
+      radial-gradient(
+        340px circle at var(--mx, 50%) var(--my, 0%),
+        rgba(220, 230, 242, 0.065),
+        transparent 68%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(18, 21, 28, 0.92) 0%,
+        rgba(10, 12, 16, 0.95) 100%
+      );
+    border: 1px solid rgba(255, 255, 255, 0.085);
+    backdrop-filter: blur(20px) saturate(112%);
+    -webkit-backdrop-filter: blur(20px) saturate(112%);
+    box-shadow:
+      0 28px 68px -20px rgba(0, 0, 0, 0.96),
+      0 1px 0 rgba(255, 255, 255, 0.02),
+      inset 0 1px 0 rgba(255, 255, 255, 0.11),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+  }
+
+  html[data-software-gl="true"] .studio-glass,
+  html[data-software-gl="true"] .stark-glass,
+  html[data-software-gl="true"] .titanium-blade {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: linear-gradient(
+      180deg,
+      rgba(18, 21, 28, 0.96) 0%,
+      rgba(10, 12, 16, 0.98) 100%
+    );
+  }
+
+  .studio-glass::before,
+  .titanium-blade::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      240px circle at var(--mx, -260px) var(--my, -260px),
+      rgba(220, 230, 242, 0.36),
+      transparent 62%
+    );
+    padding: 1px;
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: var(--spot-opacity, 0);
+    transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .studio-glass:hover::before,
+  .titanium-blade:hover::before {
+    --spot-opacity: 1;
+  }
+
+  /* Recessed machined aluminum track for segmented controls */
+  .titanium-recess {
+    background: linear-gradient(
+      180deg,
+      rgba(5, 6, 9, 0.92) 0%,
+      rgba(9, 11, 15, 0.86) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    box-shadow:
+      inset 0 1px 2px rgba(0, 0, 0, 0.72),
+      0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  /* Active sliding titanium carriage */
+  .titanium-carriage {
+    background: linear-gradient(
+      180deg,
+      rgba(34, 39, 50, 0.95) 0%,
+      rgba(22, 26, 34, 0.98) 100%
+    );
+    border: 1px solid rgba(220, 230, 242, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 6px 16px -6px rgba(0, 0, 0, 0.85);
+  }
+
+  .studio-subpanel,
+  .stark-subpanel {
+    background: rgba(255, 255, 255, 0.022);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+}
+
+/* Precision peripheral drafting dot matrix leaving the center 3D model 100% clean */
+.studio-dot-matrix {
+  background-image: radial-gradient(
+    rgba(220, 230, 242, 0.12) 1px,
+    transparent 1px
+  );
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(
+    circle at 50% 48%,
+    transparent 28%,
+    rgba(0, 0, 0, 0.36) 70%,
+    rgba(0, 0, 0, 0.82) 100%
+  );
+  mask-image: radial-gradient(
+    circle at 50% 48%,
+    transparent 28%,
+    rgba(0, 0, 0, 0.36) 70%,
+    rgba(0, 0, 0, 0.82) 100%
+  );
+}
+
+/* Micro film grain preventing banding on dark obsidian-graphite gradients */
+.studio-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.45'/%3E%3C/svg%3E");
+  opacity: 0.026;
+}
+
+/* Subtle engraved ruler ticks behind hardware scrubber rails */
+.scrubber-ticks {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(220, 230, 242, 0.16) 0px,
+    rgba(220, 230, 242, 0.16) 1px,
+    transparent 1px,
+    transparent 10%
+  );
+}
+
+.stark-scroll::-webkit-scrollbar {
+  width: 3px;
+}
+
+.stark-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stark-scroll::-webkit-scrollbar-thumb {
+  background: rgba(220, 230, 242, 0.18);
+  border-radius: 9999px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Calibrated Precision Hardware Scrubber Track */
+input[type="range"].stark-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(143, 167, 199, 0.65) 0%,
+    rgba(220, 230, 242, 0.96) var(--slider-pct, 50%),
+    rgba(255, 255, 255, 0.11) var(--slider-pct, 50%),
+    rgba(255, 255, 255, 0.11) 100%
+  );
+  outline: none;
+  transition: filter 150ms ease;
+}
+
+input[type="range"].stark-slider:focus-visible {
+  outline: 2px solid rgba(229, 154, 60, 0.85);
+  outline-offset: 5px;
+}
+
+input[type="range"].stark-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    #e59a3c 0%,
+    #e59a3c 26%,
+    #f2f5fa 30%,
+    #cbd5e1 100%
+  );
+  border: 2px solid #050608;
+  box-shadow:
+    0 0 0 1px rgba(220, 230, 242, 0.85),
+    0 2px 10px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms ease;
+}
+
+input[type="range"].stark-slider::-webkit-slider-thumb:hover,
+input[type="range"].stark-slider::-webkit-slider-thumb:active {
+  transform: scale(1.22);
+  box-shadow:
+    0 0 0 1.5px rgba(229, 154, 60, 0.95),
+    0 0 14px rgba(229, 154, 60, 0.38);
+}
+
+input[type="range"].stark-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    #e59a3c 0%,
+    #e59a3c 26%,
+    #f2f5fa 30%,
+    #cbd5e1 100%
+  );
+  border: 2px solid #050608;
+  box-shadow:
+    0 0 0 1px rgba(220, 230, 242, 0.85),
+    0 2px 10px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+}
+
+@keyframes voicePulse {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.voice-bar {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: voicePulse 0.72s ease-in-out infinite;
+  }
+}
+
+@keyframes scanSweepY {
+  0% {
+    transform: translateY(-10%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.75;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(110%);
+    opacity: 0;
+  }
+}
+
+.studio-scan-line {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: scanSweepY 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+
+@keyframes shimmerSlide {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+.studio-shimmer-bar {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: shimmerSlide 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+
+@keyframes cursorBlink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  50%,
+  95% {
+    opacity: 0.14;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.studio-cursor-blink {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cursorBlink 0.95s steps(1, end) infinite;
+  }
+}
+
+@keyframes studioPulseRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.35);
+    opacity: 0;
+  }
+}
+
+.studio-click-ripple {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: studioPulseRing 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+}
+
+.studio-card-enter {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 340ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@starting-style {
+  .studio-card-enter {
+    opacity: 0;
+    transform: translateY(5px) scale(0.988);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-card-enter {
+    transition-duration: 90ms;
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .studio-glass,
+  .stark-glass,
+  .titanium-blade,
+  .studio-subpanel,
+  .stark-subpanel {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}

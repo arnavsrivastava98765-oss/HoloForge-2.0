@@ -1,0 +1,1445 @@
+import {
+  ACESFilmicToneMapping,
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  FogExp2,
+  Group,
+  MOUSE,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Points,
+  PointsMaterial,
+  Raycaster,
+  RingGeometry,
+  Scene,
+  ShaderMaterial,
+  Spherical,
+  SRGBColorSpace,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { STLExporter } from "three/addons/exporters/STLExporter.js";
+import { PRESET_BY_ID } from "../constants";
+import type {
+  AeroMetricsSnapshot,
+  BrushHit,
+  BrushSettings,
+  EngineCallbacks,
+  ExportSummary,
+  PresetId,
+  SlicerSettings,
+  VisualMode,
+  WindSettings,
+} from "../types";
+import { downloadArrayBuffer, sanitiseFilename } from "../utils/download";
+import { clamp, damp, mulberry32 } from "../utils/math";
+import { AeroMetrics } from "./AeroMetrics";
+import { SculptMesh } from "./SculptMesh";
+import {
+  createFloorGridMaterial,
+  createReticleMaterial,
+  createSurfaceMaterials,
+  createSymmetryPlaneMaterial,
+  type ReticleUniforms,
+  type SurfaceMaterialBundle,
+} from "./shaders";
+import { SpatialField } from "./SpatialField";
+import { WindTunnel } from "./WindTunnel";
+
+export interface HoloEngineCallbacks extends Partial<EngineCallbacks> {
+  onFps?: (fps: number) => void;
+  onOptimizeProgress?: (progress: number, running: boolean) => void;
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
+  onRendererStatus?: (
+    status: "initializing" | "ready" | "lost" | "restored",
+  ) => void;
+}
+
+interface HandReticle {
+  mesh: Mesh<PlaneGeometry, ShaderMaterial>;
+  uniforms: ReticleUniforms;
+}
+
+const DEFAULT_BRUSH: BrushSettings = {
+  tool: "pull",
+  radius: 0.32,
+  strength: 0.12,
+  symmetry: false,
+};
+
+const DEFAULT_WIND: WindSettings = {
+  enabled: false,
+  speedKmh: 120,
+  angleOfAttackDeg: 3,
+};
+
+const DEFAULT_SLICER: SlicerSettings = {
+  enabled: false,
+  layerPercent: 50,
+};
+
+const NOOP = (): void => undefined;
+
+function detectSoftwareGl(): boolean {
+  try {
+    const probe = document.createElement("canvas");
+    const gl = probe.getContext("webgl2") ?? probe.getContext("webgl");
+    if (!gl) return true;
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? "");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Owns all Three.js state, frame rendering, sculpt input, particles,
+ * post-processing and binary STL export.
+ */
+export class HoloEngine {
+  private readonly host: HTMLElement;
+  private readonly callbacks: Required<HoloEngineCallbacks>;
+  private readonly isSoftwareGl: boolean;
+
+  private readonly scene: Scene;
+  private readonly camera: PerspectiveCamera;
+  private readonly renderer: WebGLRenderer;
+  private readonly controls: OrbitControls;
+  private readonly composer: EffectComposer | null;
+  private readonly renderPass: RenderPass | null;
+  private readonly bloomPass: UnrealBloomPass | null;
+  private readonly outputPass: OutputPass | null;
+
+  private readonly raycaster = new Raycaster();
+  private readonly pointer = new Vector2();
+  private readonly windDirection = new Vector3(1, 0, 0);
+  private readonly scratchPoint = new Vector3();
+  private readonly scratchSize = new Vector3();
+  private readonly scratchOffset = new Vector3();
+  private readonly spherical = new Spherical();
+
+  private readonly modelGroup = new Group();
+  private readonly surface: SurfaceMaterialBundle;
+  private readonly sculpt: SculptMesh;
+  private readonly wireframe: Mesh<BufferGeometry, MeshBasicMaterial>;
+  private readonly spatialField = new SpatialField();
+  private readonly metrics = new AeroMetrics();
+  private readonly windTunnel: WindTunnel;
+
+  private readonly floor: Mesh<PlaneGeometry, ShaderMaterial>;
+  private readonly floorUniforms: ReturnType<
+    typeof createFloorGridMaterial
+  >["uniforms"];
+
+  private readonly symmetryPlane: Mesh<PlaneGeometry, ShaderMaterial>;
+  private readonly symmetryUniforms: ReturnType<
+    typeof createSymmetryPlaneMaterial
+  >["uniforms"];
+
+  private readonly brushRing: Mesh<RingGeometry, MeshBasicMaterial>;
+  private readonly handReticles: Record<"left" | "right", HandReticle>;
+  private readonly dust: Points<BufferGeometry, PointsMaterial>;
+
+  private readonly resizeObserver: ResizeObserver;
+
+  private preset: PresetId;
+  private brush: BrushSettings = { ...DEFAULT_BRUSH };
+  private wind: WindSettings = { ...DEFAULT_WIND };
+  private slicer: SlicerSettings = { ...DEFAULT_SLICER };
+  private visualMode: VisualMode = "hologram";
+
+  private currentMetrics: AeroMetricsSnapshot;
+  private animationFrame = 0;
+  private softwareTimer = 0;
+  private previousFrameTime = performance.now();
+  private disposed = false;
+  private mouseStudioEnabled = true;
+
+  private pointerSculpting = false;
+  private externalStroke = false;
+  private activePointerId: number | null = null;
+  private lastStrokeTime = performance.now();
+
+  private fpsFrames = 0;
+  private fpsElapsed = 0;
+  private lastMetricRefresh = 0;
+  private dissolve = 0;
+  private symmetryOpacity = 0;
+  private brushPulse = 0;
+  private fullscreenRequested = false;
+
+  private pendingOrbitTheta = 0;
+  private pendingOrbitPhi = 0;
+  private pendingZoomScale = 1;
+  private targetDisplayScale = 1;
+  private currentDisplayScale = 1;
+  private introAnim = { active: false, elapsed: 0, duration: 2.8 };
+  private readonly introStartCam = new Vector3(7.1, 4.1, 7.8);
+  private readonly introEndCam = new Vector3(4.6, 2.7, 5.1);
+  private readonly reticleTargets: Record<"left" | "right", Vector3> = {
+    left: new Vector3(),
+    right: new Vector3(),
+  };
+  private readonly reticleReady: Record<"left" | "right", boolean> = {
+    left: false,
+    right: false,
+  };
+
+  public constructor(
+    host: HTMLElement,
+    preset: PresetId,
+    callbacks: HoloEngineCallbacks = {},
+  ) {
+    this.host = host;
+    this.preset = preset;
+
+    this.callbacks = {
+      onMetrics: callbacks.onMetrics ?? NOOP,
+      onBrushHit: callbacks.onBrushHit ?? NOOP,
+      onGeometryChanged: callbacks.onGeometryChanged ?? NOOP,
+      onContextLost: callbacks.onContextLost ?? NOOP,
+      onContextRestored: callbacks.onContextRestored ?? NOOP,
+      onFps: callbacks.onFps ?? NOOP,
+      onOptimizeProgress: callbacks.onOptimizeProgress ?? NOOP,
+      onHistoryChange: callbacks.onHistoryChange ?? NOOP,
+      onRendererStatus: callbacks.onRendererStatus ?? NOOP,
+    };
+
+    this.callbacks.onRendererStatus("initializing");
+    this.isSoftwareGl = detectSoftwareGl();
+    if (this.isSoftwareGl && typeof document !== "undefined") {
+      document.documentElement.dataset.softwareGl = "true";
+    }
+
+    this.scene = new Scene();
+    this.scene.fog = new FogExp2(new Color("#050608"), 0.038);
+
+    this.camera = new PerspectiveCamera(43, 1, 0.05, 100);
+    this.camera.position.set(4.6, 2.7, 5.1);
+
+    this.renderer = new WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      alpha: true,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: this.isSoftwareGl,
+    });
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.localClippingEnabled = true;
+
+    const domElement = this.renderer.domElement;
+    domElement.style.display = "block";
+    domElement.style.width = "100%";
+    domElement.style.height = "100%";
+
+    this.host.replaceChildren(domElement);
+
+    this.controls = new OrbitControls(
+      this.camera,
+      this.renderer.domElement,
+    );
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.08;
+    this.controls.rotateSpeed = 0.72;
+    this.controls.zoomSpeed = 0.8;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 3.8;
+    this.controls.maxDistance = 12;
+    this.controls.minPolarAngle = 0.22;
+    this.controls.maxPolarAngle = Math.PI - 0.22;
+    this.controls.target.set(0, 0, 0);
+    this.controls.mouseButtons.LEFT = MOUSE.ROTATE;
+    this.controls.mouseButtons.MIDDLE = MOUSE.DOLLY;
+    this.controls.mouseButtons.RIGHT = MOUSE.ROTATE;
+    this.controls.update();
+
+    if (this.isSoftwareGl) {
+      this.renderPass = null;
+      this.bloomPass = null;
+      this.outputPass = null;
+      this.composer = null;
+    } else {
+      this.renderPass = new RenderPass(this.scene, this.camera);
+      this.bloomPass = new UnrealBloomPass(
+        new Vector2(1, 1),
+        0.24,
+        0.28,
+        0.84,
+      );
+      this.outputPass = new OutputPass();
+
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(this.renderPass);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(this.outputPass);
+    }
+
+    this.surface = createSurfaceMaterials();
+    this.sculpt = new SculptMesh(preset, this.surface.hologram);
+    this.sculpt.mesh.renderOrder = 1;
+
+    const wireMaterial = new MeshBasicMaterial({
+      color: "#7e97b8",
+      wireframe: true,
+      transparent: true,
+      opacity: 0.045,
+      depthWrite: false,
+    });
+
+    this.wireframe = new Mesh(
+      this.sculpt.currentGeometry,
+      wireMaterial,
+    );
+    this.wireframe.name = "holographic-wire-overlay";
+    this.wireframe.scale.setScalar(1.0025);
+    this.wireframe.renderOrder = 2;
+
+    this.modelGroup.name = "holoforge-model-group";
+    this.modelGroup.add(this.sculpt.mesh);
+    this.sculpt.mesh.add(this.wireframe);
+    this.scene.add(this.modelGroup);
+
+    const gridBundle = createFloorGridMaterial();
+    this.floorUniforms = gridBundle.uniforms;
+    this.floor = new Mesh(
+      new PlaneGeometry(14, 14),
+      gridBundle.material,
+    );
+    this.floor.name = "radial-holographic-grid";
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -1.42;
+    this.floor.renderOrder = 0;
+    this.scene.add(this.floor);
+
+    const symmetryBundle = createSymmetryPlaneMaterial();
+    this.symmetryUniforms = symmetryBundle.uniforms;
+    this.symmetryPlane = new Mesh(
+      new PlaneGeometry(4.2, 4.2),
+      symmetryBundle.material,
+    );
+    this.symmetryPlane.name = "x-axis-symmetry-plane";
+    this.symmetryPlane.rotation.y = Math.PI / 2;
+    this.symmetryPlane.visible = false;
+    this.scene.add(this.symmetryPlane);
+
+    this.brushRing = new Mesh(
+      new RingGeometry(0.82, 1, 72),
+      new MeshBasicMaterial({
+        color: "#e59a3c",
+        transparent: true,
+        opacity: 0,
+        side: DoubleSide,
+        depthWrite: false,
+        depthTest: false,
+        blending: AdditiveBlending,
+      }),
+    );
+    this.brushRing.name = "sculpt-brush-ring";
+    this.brushRing.visible = false;
+    this.brushRing.renderOrder = 10;
+    this.scene.add(this.brushRing);
+
+    this.handReticles = {
+      left: this.createHandReticle("#3ec98a"),
+      right: this.createHandReticle("#e59a3c"),
+    };
+    this.scene.add(this.handReticles.left.mesh);
+    this.scene.add(this.handReticles.right.mesh);
+
+    this.dust = this.createDustField();
+    this.scene.add(this.dust);
+
+    this.windTunnel = new WindTunnel(this.pixelRatio);
+    this.scene.add(this.windTunnel.points);
+
+    this.currentMetrics = this.metrics.compute({
+      geometry: this.sculpt.currentGeometry,
+      windDirection: this.windDirection,
+      realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
+    });
+
+    this.spatialField.build(this.sculpt.currentGeometry);
+
+    this.resizeObserver = new ResizeObserver(this.handleResize);
+    this.resizeObserver.observe(this.host);
+
+    this.addEvents();
+    this.handleResize();
+
+    this.callbacks.onMetrics(this.currentMetrics);
+    this.emitHistoryState();
+    this.callbacks.onRendererStatus("ready");
+
+    this.animationFrame = requestAnimationFrame(this.animate);
+  }
+
+  private get pixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    return Math.min(window.devicePixelRatio || 1, 1.75);
+  }
+
+  private scheduleAfterDraw(callback: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync === "function") {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      let attempts = 0;
+      const poll = (): void => {
+        if (this.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        attempts += 1;
+        const status = sync
+          ? gl.getSyncParameter(sync, gl.SYNC_STATUS)
+          : gl.SIGNALED;
+        if (status === gl.UNSIGNALED && attempts < 24) {
+          this.softwareTimer = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.softwareTimer = window.setTimeout(callback, 80);
+        }
+      };
+      this.softwareTimer = window.setTimeout(poll, 5);
+    } else {
+      this.softwareTimer = window.setTimeout(callback, 80);
+    }
+  }
+
+  private createDustField(): Points<BufferGeometry, PointsMaterial> {
+    const count = 900;
+    const positions = new Float32Array(count * 3);
+    const random = mulberry32(0x51a7f00d);
+
+    for (let i = 0; i < count; i += 1) {
+      const radius = 3 + random() * 11;
+      const angle = random() * Math.PI * 2;
+      const elevation = (random() * 2 - 1) * 5;
+
+      positions[i * 3] = Math.cos(angle) * radius;
+      positions[i * 3 + 1] = elevation;
+      positions[i * 3 + 2] = Math.sin(angle) * radius;
+    }
+
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new Float32ArrayAttribute(positions, 3),
+    );
+
+    const material = new PointsMaterial({
+      color: "#7c8ea6",
+      size: 0.017,
+      transparent: true,
+      opacity: 0.15,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      sizeAttenuation: true,
+    });
+
+    const points = new Points(geometry, material);
+    points.name = "holographic-dust";
+    points.frustumCulled = false;
+    return points;
+  }
+
+  private createHandReticle(color: string): HandReticle {
+    const bundle = createReticleMaterial(color);
+    const mesh = new Mesh(
+      new PlaneGeometry(0.15, 0.15),
+      bundle.material,
+    );
+    mesh.visible = false;
+    mesh.renderOrder = 20;
+    return { mesh, uniforms: bundle.uniforms };
+  }
+
+  private addEvents(): void {
+    const canvas = this.renderer.domElement;
+
+    canvas.addEventListener("pointerdown", this.handlePointerDown, true);
+    canvas.addEventListener("pointermove", this.handlePointerMove, true);
+    canvas.addEventListener("pointerup", this.handlePointerUp, true);
+    canvas.addEventListener("pointercancel", this.handlePointerUp, true);
+    canvas.addEventListener("pointerleave", this.handlePointerLeave);
+    canvas.addEventListener("contextmenu", this.preventContextMenu);
+    canvas.addEventListener(
+      "webglcontextlost",
+      this.handleContextLost as EventListener,
+    );
+    canvas.addEventListener(
+      "webglcontextrestored",
+      this.handleContextRestored as EventListener,
+    );
+  }
+
+  private removeEvents(): void {
+    const canvas = this.renderer.domElement;
+
+    canvas.removeEventListener(
+      "pointerdown",
+      this.handlePointerDown,
+      true,
+    );
+    canvas.removeEventListener(
+      "pointermove",
+      this.handlePointerMove,
+      true,
+    );
+    canvas.removeEventListener("pointerup", this.handlePointerUp, true);
+    canvas.removeEventListener(
+      "pointercancel",
+      this.handlePointerUp,
+      true,
+    );
+    canvas.removeEventListener(
+      "pointerleave",
+      this.handlePointerLeave,
+    );
+    canvas.removeEventListener("contextmenu", this.preventContextMenu);
+    canvas.removeEventListener(
+      "webglcontextlost",
+      this.handleContextLost as EventListener,
+    );
+    canvas.removeEventListener(
+      "webglcontextrestored",
+      this.handleContextRestored as EventListener,
+    );
+  }
+
+  private preventContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+  };
+
+  private handleContextLost = (event: WebGLContextEvent): void => {
+    event.preventDefault();
+    this.callbacks.onRendererStatus("lost");
+    this.callbacks.onContextLost();
+  };
+
+  private handleContextRestored = (): void => {
+    this.callbacks.onRendererStatus("restored");
+    this.callbacks.onContextRestored();
+  };
+
+  private handleResize = (): void => {
+    if (this.disposed) {
+      return;
+    }
+
+    const width = Math.max(1, this.host.clientWidth);
+    const height = Math.max(1, this.host.clientHeight);
+
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.setSize(width, height, false);
+
+    if (this.composer && this.bloomPass) {
+      this.composer.setPixelRatio(this.pixelRatio);
+      this.composer.setSize(width, height);
+      this.bloomPass.resolution.set(width, height);
+    }
+
+    this.windTunnel.setPixelRatio(this.pixelRatio);
+
+    if (this.isSoftwareGl) {
+      this.renderer.render(this.scene, this.camera);
+    }
+  };
+
+  private pointerToNdc(event: PointerEvent): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+
+    this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+  }
+
+  private raycastModel(
+    ndcX: number,
+    ndcY: number,
+  ): {
+    worldPoint: Vector3;
+    localPoint: Vector3;
+    localNormal: Vector3;
+  } | null {
+    this.pointer.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const intersections = this.raycaster.intersectObject(
+      this.sculpt.mesh,
+      false,
+    );
+
+    const hit = intersections[0];
+    if (!hit || !hit.face) {
+      return null;
+    }
+
+    const worldPoint = hit.point.clone();
+    const localPoint = this.sculpt.mesh.worldToLocal(hit.point.clone());
+    const localNormal = hit.face.normal.clone().normalize();
+
+    return { worldPoint, localPoint, localNormal };
+  }
+
+  private hitFromPointer(event: PointerEvent): ReturnType<
+    HoloEngine["raycastModel"]
+  > {
+    this.pointerToNdc(event);
+    return this.raycastModel(this.pointer.x, this.pointer.y);
+  }
+
+  private showBrushHit(
+    result: NonNullable<ReturnType<HoloEngine["raycastModel"]>>,
+  ): void {
+    const worldNormal = result.localNormal
+      .clone()
+      .transformDirection(this.sculpt.mesh.matrixWorld)
+      .normalize();
+
+    this.brushRing.visible = true;
+    this.brushRing.position
+      .copy(result.worldPoint)
+      .addScaledVector(worldNormal, 0.008);
+    this.brushRing.quaternion.setFromUnitVectors(
+      new Vector3(0, 0, 1),
+      worldNormal,
+    );
+    this.brushRing.scale.setScalar(this.brush.radius);
+
+    const ringMaterial = this.brushRing.material;
+    ringMaterial.opacity = this.pointerSculpting ? 0.9 : 0.52;
+
+    this.surface.uniforms.uBrushActive.value = 1;
+    this.surface.uniforms.uBrushPoint.value.copy(result.worldPoint);
+    this.surface.uniforms.uBrushRadius.value =
+      this.brush.radius * this.modelGroup.scale.x;
+    this.floorUniforms.uBrushActive.value = 1;
+    this.floorUniforms.uBrushPoint.value.copy(result.worldPoint);
+
+    const hit: BrushHit = {
+      point: result.worldPoint.clone(),
+      normal: worldNormal,
+      distance: this.camera.position.distanceTo(result.worldPoint),
+    };
+    this.callbacks.onBrushHit(hit);
+  }
+
+  private hideBrushHit(): void {
+    this.brushRing.visible = false;
+    this.surface.uniforms.uBrushActive.value = 0;
+    this.floorUniforms.uBrushActive.value = 0;
+    this.callbacks.onBrushHit(null);
+  }
+
+  private handlePointerDown = (event: PointerEvent): void => {
+    if (!this.mouseStudioEnabled || this.disposed) {
+      return;
+    }
+    this.introAnim.active = false;
+
+    const orbiting =
+      event.button === 2 || (event.button === 0 && event.altKey);
+
+    if (orbiting) {
+      this.controls.enabled = true;
+      return;
+    }
+
+    if (event.button !== 0) {
+      return;
+    }
+
+    this.controls.enabled = false;
+
+    const hit = this.hitFromPointer(event);
+    if (!hit) {
+      this.controls.enabled = true;
+      return;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    this.pointerSculpting = true;
+    this.activePointerId = event.pointerId;
+    this.lastStrokeTime = performance.now();
+    this.renderer.domElement.setPointerCapture(event.pointerId);
+
+    this.sculpt.beginStroke();
+    this.showBrushHit(hit);
+    this.applySculptHit(hit, 1);
+  };
+
+  private handlePointerMove = (event: PointerEvent): void => {
+    if (this.disposed || !this.mouseStudioEnabled) {
+      return;
+    }
+
+    const hit = this.hitFromPointer(event);
+
+    if (!this.pointerSculpting) {
+      if (hit) {
+        this.showBrushHit(hit);
+      } else {
+        this.hideBrushHit();
+      }
+      return;
+    }
+
+    if (event.pointerId !== this.activePointerId) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    if (!hit) {
+      this.hideBrushHit();
+      return;
+    }
+
+    this.showBrushHit(hit);
+    this.applySculptHit(hit, event.pressure > 0 ? event.pressure : 1);
+  };
+
+  private handlePointerUp = (event: PointerEvent): void => {
+    if (
+      !this.pointerSculpting ||
+      event.pointerId !== this.activePointerId
+    ) {
+      this.controls.enabled = true;
+      return;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    this.pointerSculpting = false;
+    this.activePointerId = null;
+    this.controls.enabled = true;
+
+    if (this.renderer.domElement.hasPointerCapture(event.pointerId)) {
+      this.renderer.domElement.releasePointerCapture(event.pointerId);
+    }
+
+    this.sculpt.endStroke();
+    this.sculpt.flush(performance.now(), true);
+    this.afterGeometryChanged();
+  };
+
+  private handlePointerLeave = (): void => {
+    if (!this.pointerSculpting) {
+      this.hideBrushHit();
+    }
+  };
+
+  private applySculptHit(
+    hit: NonNullable<ReturnType<HoloEngine["raycastModel"]>>,
+    pressure: number,
+  ): void {
+    const now = performance.now();
+    const deltaSeconds = clamp(
+      (now - this.lastStrokeTime) / 1000,
+      1 / 120,
+      1 / 20,
+    );
+    this.lastStrokeTime = now;
+
+    this.sculpt.applyStroke({
+      point: hit.localPoint,
+      normal: hit.localNormal,
+      brush: this.brush,
+      intensity: clamp(pressure, 0.25, 1.25),
+      deltaSeconds,
+    });
+
+    this.sculpt.flush(now, false);
+    this.brushPulse = 1;
+  }
+
+  private afterGeometryChanged(): void {
+    this.spatialField.build(this.sculpt.currentGeometry);
+    this.updateSlicerHeight();
+    this.refreshMetrics(true);
+    this.emitHistoryState();
+    this.callbacks.onGeometryChanged();
+  }
+
+  private emitHistoryState(): void {
+    this.callbacks.onHistoryChange(
+      this.sculpt.canUndo,
+      this.sculpt.canRedo,
+    );
+  }
+
+  private refreshMetrics(force = false): void {
+    const now = performance.now();
+    if (!force && now - this.lastMetricRefresh < 90) {
+      return;
+    }
+
+    this.lastMetricRefresh = now;
+    this.currentMetrics = this.metrics.compute({
+      geometry: this.sculpt.currentGeometry,
+      windDirection: this.windDirection,
+      realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
+    });
+
+    this.callbacks.onMetrics(this.currentMetrics);
+  }
+
+  private animate = (timeMs: number): void => {
+    if (this.disposed) {
+      return;
+    }
+
+    const deltaSeconds = Math.min(
+      0.05,
+      Math.max(0, (timeMs - this.previousFrameTime) / 1000),
+    );
+    this.previousFrameTime = timeMs;
+
+    const timeSeconds = timeMs / 1000;
+
+    if (this.introAnim.active) {
+      this.introAnim.elapsed += deltaSeconds;
+      const t = Math.min(1, this.introAnim.elapsed / this.introAnim.duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      this.camera.position.lerpVectors(
+        this.introStartCam,
+        this.introEndCam,
+        eased,
+      );
+      this.camera.lookAt(this.controls.target);
+      if (t >= 1) {
+        this.introAnim.active = false;
+      }
+    }
+
+    if (
+      Math.abs(this.pendingOrbitTheta) > 1e-5 ||
+      Math.abs(this.pendingOrbitPhi) > 1e-5 ||
+      Math.abs(this.pendingZoomScale - 1) > 1e-4
+    ) {
+      this.introAnim.active = false;
+      const step = 1 - Math.pow(0.00018, deltaSeconds);
+      const zoomStep = 1 - Math.pow(0.0004, deltaSeconds);
+      const dTheta = this.pendingOrbitTheta * step;
+      const dPhi = this.pendingOrbitPhi * step;
+      const dZoom = 1 + (this.pendingZoomScale - 1) * zoomStep;
+
+      this.pendingOrbitTheta -= dTheta;
+      this.pendingOrbitPhi -= dPhi;
+      this.pendingZoomScale = this.pendingZoomScale / dZoom;
+
+      this.scratchOffset
+        .copy(this.camera.position)
+        .sub(this.controls.target);
+      this.spherical.setFromVector3(this.scratchOffset);
+      this.spherical.theta += dTheta;
+      this.spherical.phi = clamp(
+        this.spherical.phi + dPhi,
+        0.24,
+        Math.PI - 0.24,
+      );
+      this.spherical.radius = clamp(
+        this.spherical.radius / dZoom,
+        this.controls.minDistance,
+        this.controls.maxDistance,
+      );
+      this.scratchOffset.setFromSpherical(this.spherical);
+      this.camera.position
+        .copy(this.controls.target)
+        .add(this.scratchOffset);
+      this.camera.lookAt(this.controls.target);
+    }
+
+    if (Math.abs(this.targetDisplayScale - this.currentDisplayScale) > 1e-4) {
+      this.currentDisplayScale = damp(
+        this.currentDisplayScale,
+        this.targetDisplayScale,
+        0.002,
+        deltaSeconds,
+      );
+      this.modelGroup.scale.setScalar(this.currentDisplayScale);
+      this.updateSlicerHeight();
+    }
+
+    this.controls.update();
+
+    this.floorUniforms.uTime.value = timeSeconds;
+    this.symmetryUniforms.uTime.value = timeSeconds;
+    this.surface.uniforms.uTime.value = timeSeconds;
+
+    this.brushPulse = damp(
+      this.brushPulse,
+      0,
+      0.015,
+      deltaSeconds,
+    );
+    this.surface.uniforms.uPulse.value = this.brushPulse;
+
+    this.dissolve = damp(this.dissolve, 0, 0.008, deltaSeconds);
+    this.surface.uniforms.uDissolve.value = this.dissolve;
+
+    const symmetryTarget = this.brush.symmetry ? 1 : 0;
+    this.symmetryOpacity = damp(
+      this.symmetryOpacity,
+      symmetryTarget,
+      0.025,
+      deltaSeconds,
+    );
+    this.symmetryUniforms.uOpacity.value = this.symmetryOpacity;
+    this.symmetryPlane.visible = this.symmetryOpacity > 0.01;
+
+    this.handReticles.left.uniforms.uTime.value = timeSeconds;
+    this.handReticles.right.uniforms.uTime.value = timeSeconds;
+
+    const reticleFollow = 1 - Math.pow(0.00005, deltaSeconds);
+    for (const side of ["left", "right"] as const) {
+      const reticle = this.handReticles[side];
+      if (!reticle.mesh.visible) {
+        continue;
+      }
+      reticle.mesh.position.lerp(this.reticleTargets[side], reticleFollow);
+      reticle.mesh.quaternion.copy(this.camera.quaternion);
+      const dist = reticle.mesh.position.distanceTo(this.camera.position);
+      reticle.mesh.scale.setScalar(clamp(dist / 4.8, 0.75, 1.8));
+    }
+
+    this.dust.rotation.y += deltaSeconds * 0.008;
+
+    if (this.sculpt.isOptimizing) {
+      const update = this.sculpt.updateOptimize(deltaSeconds);
+      this.sculpt.flush(timeMs, update.done);
+      this.callbacks.onOptimizeProgress(
+        update.progress,
+        !update.done,
+      );
+      this.refreshMetrics(false);
+
+      if (update.done) {
+        this.spatialField.build(this.sculpt.currentGeometry);
+        this.refreshMetrics(true);
+        this.emitHistoryState();
+        this.callbacks.onGeometryChanged();
+      }
+    }
+
+    this.windTunnel.update({
+      deltaSeconds,
+      enabled: this.wind.enabled,
+      speedKmh: this.wind.speedKmh,
+      windDirection: this.windDirection,
+      field: this.spatialField,
+    });
+
+    this.surface.uniforms.uWindStrength.value =
+      0.25 + ((this.wind.speedKmh - 20) / 280) * 1.35;
+
+    this.fpsFrames += 1;
+    this.fpsElapsed += deltaSeconds;
+
+    if (this.fpsElapsed >= 0.5) {
+      const fps = Math.round(this.fpsFrames / this.fpsElapsed);
+      this.callbacks.onFps(fps);
+      this.fpsFrames = 0;
+      this.fpsElapsed = 0;
+    }
+
+    if (this.isSoftwareGl || !this.composer) {
+      this.renderer.render(this.scene, this.camera);
+      this.scheduleAfterDraw(() => {
+        if (!this.disposed) {
+          this.animationFrame = requestAnimationFrame(this.animate);
+        }
+      });
+    } else {
+      this.composer.render(deltaSeconds);
+      this.animationFrame = requestAnimationFrame(this.animate);
+    }
+  };
+
+  /**
+   * Synchronized visual reveal sweep triggered when the opening curtain clears.
+   * Preserves geometry state and yields immediately on manual camera interaction.
+   */
+  public playIntroSequence(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.dissolve = 1;
+    this.introAnim = { active: true, elapsed: 0, duration: 2.8 };
+    this.camera.position.copy(this.introStartCam);
+    this.camera.lookAt(this.controls.target);
+    this.controls.update();
+  }
+
+  public setPreset(preset: PresetId): void {
+    if (preset === this.preset || this.disposed) {
+      return;
+    }
+
+    this.preset = preset;
+    this.dissolve = 1;
+
+    this.sculpt.loadPreset(preset);
+    this.wireframe.geometry = this.sculpt.currentGeometry;
+
+    this.targetDisplayScale = 1;
+    this.currentDisplayScale = 1;
+    this.pendingOrbitTheta = 0;
+    this.pendingOrbitPhi = 0;
+    this.pendingZoomScale = 1;
+    this.modelGroup.scale.setScalar(1);
+    this.spatialField.build(this.sculpt.currentGeometry);
+    this.metrics.reset();
+
+    this.updateSlicerHeight();
+    this.refreshMetrics(true);
+    this.emitHistoryState();
+    this.callbacks.onGeometryChanged();
+  }
+
+  public setBrush(brush: BrushSettings): void {
+    this.brush = { ...brush };
+    this.surface.uniforms.uBrushRadius.value =
+      brush.radius * this.modelGroup.scale.x;
+  }
+
+  public setSymmetry(enabled: boolean): void {
+    this.brush = {
+      ...this.brush,
+      symmetry: enabled,
+    };
+  }
+
+  public setVisualMode(mode: VisualMode): void {
+    this.visualMode = mode;
+
+    if (mode === "heatmap") {
+      this.sculpt.setMaterial(this.surface.heatmap);
+      this.wireframe.visible = false;
+    } else {
+      this.sculpt.setMaterial(this.surface.hologram);
+      this.wireframe.visible = true;
+    }
+
+    if (mode === "slicer") {
+      this.slicer.enabled = true;
+    }
+
+    this.surface.uniforms.uSlicerActive.value =
+      this.slicer.enabled || mode === "slicer" ? 1 : 0;
+    this.updateSlicerHeight();
+  }
+
+  public setWind(settings: WindSettings): void {
+    this.wind = { ...settings };
+
+    AeroMetrics.windVector(
+      settings.angleOfAttackDeg,
+      this.windDirection,
+    );
+
+    this.surface.uniforms.uWindDirection.value.copy(
+      this.windDirection,
+    );
+
+    this.refreshMetrics(true);
+  }
+
+  public setSlicer(settings: SlicerSettings): void {
+    this.slicer = { ...settings };
+    this.surface.uniforms.uSlicerActive.value =
+      settings.enabled || this.visualMode === "slicer" ? 1 : 0;
+    this.updateSlicerHeight();
+  }
+
+  private updateSlicerHeight(): void {
+    const geometry = this.sculpt.currentGeometry;
+    geometry.computeBoundingBox();
+
+    const box = geometry.boundingBox;
+    if (!box) {
+      return;
+    }
+
+    const fraction = clamp(this.slicer.layerPercent / 100, 0, 1);
+    const localHeight = box.min.y + (box.max.y - box.min.y) * fraction;
+    const worldHeight =
+      localHeight * this.modelGroup.scale.y + this.modelGroup.position.y;
+
+    this.surface.uniforms.uSlicerHeight.value = worldHeight;
+    this.surface.clippingPlane.constant = worldHeight;
+  }
+
+  public setMouseStudioEnabled(enabled: boolean): void {
+    this.mouseStudioEnabled = enabled;
+    this.controls.enabled = true;
+
+    if (!enabled) {
+      this.pointerSculpting = false;
+      this.activePointerId = null;
+      this.hideBrushHit();
+    }
+  }
+
+  public undo(): boolean {
+    const changed = this.sculpt.undo();
+    if (changed) {
+      this.afterGeometryChanged();
+    }
+    return changed;
+  }
+
+  public redo(): boolean {
+    const changed = this.sculpt.redo();
+    if (changed) {
+      this.afterGeometryChanged();
+    }
+    return changed;
+  }
+
+  public reset(): void {
+    this.sculpt.resetToBase();
+    this.afterGeometryChanged();
+  }
+
+  public optimize(): boolean {
+    if (this.sculpt.isOptimizing) {
+      return false;
+    }
+
+    this.sculpt.startOptimize(this.windDirection, 1.2);
+    this.callbacks.onOptimizeProgress(0, true);
+    this.emitHistoryState();
+    return true;
+  }
+
+  public cancelOptimize(): void {
+    this.sculpt.cancelOptimize();
+    this.callbacks.onOptimizeProgress(0, false);
+  }
+
+  public beginExternalStroke(): void {
+    if (this.externalStroke) {
+      return;
+    }
+    this.externalStroke = true;
+    this.lastStrokeTime = performance.now();
+    this.sculpt.beginStroke();
+  }
+
+  public sculptAtNdc(
+    ndcX: number,
+    ndcY: number,
+    pressure = 1,
+  ): boolean {
+    const hit = this.raycastModel(ndcX, ndcY);
+    if (!hit) {
+      this.hideBrushHit();
+      return false;
+    }
+
+    if (!this.externalStroke) {
+      this.beginExternalStroke();
+    }
+
+    this.showBrushHit(hit);
+    this.applySculptHit(hit, pressure);
+    return true;
+  }
+
+  public endExternalStroke(): void {
+    if (!this.externalStroke) {
+      return;
+    }
+
+    this.externalStroke = false;
+    this.sculpt.endStroke();
+    this.sculpt.flush(performance.now(), true);
+    this.hideBrushHit();
+    this.afterGeometryChanged();
+  }
+
+  /**
+   * Orbits the camera from hand motion without touching OrbitControls'
+   * internal private methods.
+   */
+  public previewAtNdc(ndcX: number, ndcY: number): void {
+    if (this.externalStroke || this.pointerSculpting) {
+      return;
+    }
+    const hit = this.raycastModel(ndcX, ndcY);
+    if (hit) {
+      this.showBrushHit(hit);
+    } else {
+      this.hideBrushHit();
+    }
+  }
+
+  public clearHoverPreview(): void {
+    if (!this.externalStroke && !this.pointerSculpting) {
+      this.hideBrushHit();
+    }
+  }
+
+  public orbitBy(deltaX: number, deltaY: number): void {
+    this.pendingOrbitTheta = clamp(
+      this.pendingOrbitTheta - clamp(deltaX, -0.16, 0.16) * 3.6,
+      -1.6,
+      1.6,
+    );
+    this.pendingOrbitPhi = clamp(
+      this.pendingOrbitPhi + clamp(deltaY, -0.16, 0.16) * 2.7,
+      -1.1,
+      1.1,
+    );
+  }
+
+  public clearPendingCameraMotion(): void {
+    this.pendingOrbitTheta = 0;
+    this.pendingOrbitPhi = 0;
+    this.pendingZoomScale = 1;
+  }
+
+  public zoomBy(factor: number): void {
+    const safeFactor = clamp(factor, 0.9, 1.12);
+    this.pendingZoomScale = clamp(
+      this.pendingZoomScale * safeFactor,
+      0.7,
+      1.5,
+    );
+  }
+
+  public setDisplayScale(scale: number): void {
+    this.targetDisplayScale = clamp(scale, 0.55, 1.8);
+  }
+
+  public setHandReticleNdc(
+    hand: "left" | "right",
+    ndcX: number,
+    ndcY: number,
+    active: boolean,
+    charge: number,
+  ): void {
+    const reticle = this.handReticles[hand];
+    const hit = this.raycastModel(ndcX, ndcY);
+
+    this.pointer.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const target = this.reticleTargets[hand];
+    if (hit) {
+      target.copy(hit.worldPoint);
+    } else {
+      const planeDistance = this.camera.position.distanceTo(
+        this.controls.target,
+      );
+      target
+        .copy(this.raycaster.ray.origin)
+        .addScaledVector(this.raycaster.ray.direction, planeDistance);
+    }
+
+    if (!this.reticleReady[hand] || !reticle.mesh.visible) {
+      reticle.mesh.position.copy(target);
+      this.reticleReady[hand] = true;
+    }
+
+    reticle.mesh.visible = true;
+    reticle.uniforms.uActive.value = active ? 1 : 0;
+    reticle.uniforms.uCharge.value = clamp(charge, 0, 1);
+  }
+
+  public hideHandReticle(hand: "left" | "right"): void {
+    this.handReticles[hand].mesh.visible = false;
+    this.reticleReady[hand] = false;
+  }
+
+  public getMetrics(): AeroMetricsSnapshot {
+    return this.currentMetrics;
+  }
+
+  public getSparkline(): readonly number[] {
+    return this.metrics.sparkline;
+  }
+
+  public async toggleFullscreen(): Promise<boolean> {
+    if (this.fullscreenRequested) {
+      return document.fullscreenElement !== null;
+    }
+
+    this.fullscreenRequested = true;
+
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return false;
+      }
+
+      await this.host.requestFullscreen();
+      return true;
+    } finally {
+      this.fullscreenRequested = false;
+    }
+  }
+
+  public exportStl(): ExportSummary {
+    const geometry = this.sculpt.currentGeometry.clone();
+    geometry.computeBoundingBox();
+
+    const bounds = geometry.boundingBox;
+    if (!bounds) {
+      geometry.dispose();
+      throw new Error("Unable to calculate STL export bounds.");
+    }
+
+    bounds.getSize(this.scratchSize);
+    const maxDimension = Math.max(
+      this.scratchSize.x,
+      this.scratchSize.y,
+      this.scratchSize.z,
+    );
+
+    if (!Number.isFinite(maxDimension) || maxDimension <= 1e-7) {
+      geometry.dispose();
+      throw new Error("The current geometry has invalid dimensions.");
+    }
+
+    const preset = PRESET_BY_ID[this.preset];
+    const millimetresPerUnit = preset.realWidthMm / maxDimension;
+
+    geometry.scale(
+      millimetresPerUnit,
+      millimetresPerUnit,
+      millimetresPerUnit,
+    );
+    geometry.computeBoundingBox();
+    geometry.computeVertexNormals();
+
+    const material = new MeshBasicMaterial();
+    const exportMesh = new Mesh(geometry, material);
+    exportMesh.updateMatrixWorld(true);
+
+    const exporter = new STLExporter();
+    const result = exporter.parse(exportMesh, { binary: true });
+
+    if (!(result instanceof DataView) || result.byteLength <= 84) {
+      material.dispose();
+      geometry.dispose();
+      throw new Error("STLExporter returned an empty binary file.");
+    }
+
+    const filename = `HoloForge_${sanitiseFilename(preset.name)}.stl`;
+    const byteLength = downloadArrayBuffer(
+      filename,
+      result,
+      "model/stl",
+    );
+
+    const scaledBounds = geometry.boundingBox;
+    const scaledSize = new Vector3();
+
+    if (scaledBounds) {
+      scaledBounds.getSize(scaledSize);
+    }
+
+    const summary: ExportSummary = {
+      filename,
+      byteLength,
+      triangleCount: this.sculpt.triangleCount,
+      massGrams: this.currentMetrics.massGrams,
+      boundsMm: {
+        width: scaledSize.x,
+        height: scaledSize.y,
+        depth: scaledSize.z,
+      },
+    };
+
+    material.dispose();
+    geometry.dispose();
+
+    return summary;
+  }
+
+  public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+
+    this.disposed = true;
+    cancelAnimationFrame(this.animationFrame);
+    window.clearTimeout(this.softwareTimer);
+
+    this.resizeObserver.disconnect();
+    this.removeEvents();
+    this.controls.dispose();
+
+    this.sculpt.dispose();
+    this.wireframe.material.dispose();
+
+    this.surface.hologram.dispose();
+    this.surface.heatmap.dispose();
+
+    this.floor.geometry.dispose();
+    this.floor.material.dispose();
+
+    this.symmetryPlane.geometry.dispose();
+    this.symmetryPlane.material.dispose();
+
+    this.brushRing.geometry.dispose();
+    this.brushRing.material.dispose();
+
+    this.handReticles.left.mesh.geometry.dispose();
+    this.handReticles.left.mesh.material.dispose();
+    this.handReticles.right.mesh.geometry.dispose();
+    this.handReticles.right.mesh.material.dispose();
+
+    this.dust.geometry.dispose();
+    this.dust.material.dispose();
+
+    this.windTunnel.dispose();
+
+    this.composer?.dispose();
+    this.renderer.dispose();
+
+    if (this.renderer.domElement.parentElement === this.host) {
+      this.host.removeChild(this.renderer.domElement);
+    }
+
+    this.scene.clear();
+  }
+}
+
+/**
+ * Local replacement for importing Float32BufferAttribute only for the dust
+ * field. It keeps the engine's generated array type explicit.
+ */
+class Float32ArrayAttribute extends BufferAttribute {
+  public constructor(array: Float32Array, itemSize: number) {
+    super(array, itemSize);
+  }
+}
