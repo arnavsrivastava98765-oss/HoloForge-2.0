@@ -1,8 +1,13 @@
+import { useId } from "react";
+
 interface DragSparklineProps {
   values: readonly number[];
 }
 
 export function DragSparkline({ values }: DragSparklineProps) {
+  const fillId = useId();
+  const strokeId = useId();
+
   const width = 224;
   const height = 56;
   const paddingX = 6;
@@ -43,6 +48,16 @@ export function DragSparkline({ values }: DragSparklineProps) {
   const latestVal = samples[samples.length - 1];
   const delta = latestVal - firstVal;
 
+  // Trend-aware accent linking Drag Graph directly to wind-tunnel stability response
+  const accent =
+    delta <= -0.002
+      ? "#3EC98A"
+      : delta >= 0.015
+        ? "#E05252"
+        : delta >= 0.002
+          ? "#E59A3C"
+          : "#67B7E1";
+
   return (
     <div className="space-y-1.5">
       <svg
@@ -52,15 +67,15 @@ export function DragSparkline({ values }: DragSparklineProps) {
         aria-label="Drag Coefficient History Sparkline"
       >
         <defs>
-          <linearGradient id="cdTitaniumFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#DCE6F2" stopOpacity="0.2" />
-            <stop offset="55%" stopColor="#E59A3C" stopOpacity="0.08" />
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={accent} stopOpacity="0.24" />
+            <stop offset="60%" stopColor={accent} stopOpacity="0.07" />
             <stop offset="100%" stopColor="#07090D" stopOpacity="0" />
           </linearGradient>
-          <linearGradient id="cdTitaniumStroke" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={strokeId} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="#8FA7C7" />
-            <stop offset="68%" stopColor="#DCE6F2" />
-            <stop offset="100%" stopColor="#E59A3C" />
+            <stop offset="62%" stopColor="#DCE6F2" />
+            <stop offset="100%" stopColor={accent} />
           </linearGradient>
         </defs>
 
@@ -97,15 +112,16 @@ export function DragSparkline({ values }: DragSparklineProps) {
           y1={paddingY}
           x2={last.x}
           y2={height - paddingY}
-          stroke="rgba(229, 154, 60, 0.24)"
+          stroke={accent}
+          strokeOpacity="0.28"
           strokeWidth="1"
         />
 
-        <path d={areaPath} fill="url(#cdTitaniumFill)" />
+        <path d={areaPath} fill={`url(#${fillId})`} />
         <path
           d={linePath}
           fill="none"
-          stroke="url(#cdTitaniumStroke)"
+          stroke={`url(#${strokeId})`}
           strokeWidth="1.75"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -116,8 +132,10 @@ export function DragSparkline({ values }: DragSparklineProps) {
           cx={last.x}
           cy={last.y}
           r="5"
-          fill="rgba(229, 154, 60, 0.16)"
-          stroke="rgba(229, 154, 60, 0.45)"
+          fill={accent}
+          fillOpacity="0.16"
+          stroke={accent}
+          strokeOpacity="0.48"
           strokeWidth="0.9"
         />
         <circle
@@ -125,7 +143,7 @@ export function DragSparkline({ values }: DragSparklineProps) {
           cy={last.y}
           r="2.4"
           fill="#F1F5F9"
-          stroke="#E59A3C"
+          stroke={accent}
           strokeWidth="1.2"
         />
       </svg>
@@ -138,9 +156,11 @@ export function DragSparkline({ values }: DragSparklineProps) {
           className={
             delta <= -0.002
               ? "font-medium text-[#3EC98A]"
-              : delta >= 0.002
+              : delta >= 0.015
                 ? "font-medium text-[#E05252]"
-                : "text-[#8A94A6]"
+                : delta >= 0.002
+                  ? "font-medium text-[#E59A3C]"
+                  : "text-[#8A94A6]"
           }
         >
           {delta > 0 ? `+${delta.toFixed(3)}` : delta.toFixed(3)} ΔCd

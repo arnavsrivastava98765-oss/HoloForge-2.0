@@ -420,12 +420,16 @@ export class HoloEngine {
     this.windTunnel = new WindTunnel(this.pixelRatio);
     this.scene.add(this.windTunnel.group);
 
+    AeroMetrics.windVector(this.wind.angleOfAttackDeg, this.windDirection);
+    this.surface.uniforms.uWindDirection.value.copy(this.windDirection);
+
     this.currentMetrics = this.metrics.compute({
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
       realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
       speedKmh: this.wind.speedKmh,
       angleOfAttackDeg: this.wind.angleOfAttackDeg,
+      displayScale: this.currentDisplayScale,
     });
 
     this.spatialField.build(this.sculpt.currentGeometry);
@@ -888,6 +892,7 @@ export class HoloEngine {
       realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
       speedKmh: this.wind.speedKmh,
       angleOfAttackDeg: this.wind.angleOfAttackDeg,
+      displayScale: this.currentDisplayScale,
     });
 
     this.callbacks.onMetrics(this.currentMetrics);
@@ -968,6 +973,7 @@ export class HoloEngine {
       );
       this.modelGroup.scale.setScalar(this.currentDisplayScale);
       this.updateSlicerHeight();
+      this.refreshMetrics(false);
     }
 
     this.controls.update();
@@ -1054,6 +1060,11 @@ export class HoloEngine {
       dragForceNewtons: this.currentMetrics.dragForceNewtons,
       turbulenceIndex: this.currentMetrics.turbulenceIndex,
       stabilityScore: this.currentMetrics.stabilityScore,
+      frontalAreaCm2: this.currentMetrics.frontalAreaCm2,
+      massGrams: this.currentMetrics.massGrams,
+      asymmetrySigned: this.currentMetrics.asymmetrySigned,
+      balanceScore: this.currentMetrics.balanceScore,
+      dragDelta: this.currentMetrics.dragDelta,
       reducedMotion: this.reducedMotion,
     });
 

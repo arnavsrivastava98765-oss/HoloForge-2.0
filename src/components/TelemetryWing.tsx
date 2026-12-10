@@ -161,16 +161,18 @@ export function TelemetryWing({
                   </div>
                 </div>
 
-                {/* Live Scrolling Vibration & Flutter Waveform */}
+                {/* Live Scrolling Vibration & Flutter Waveform + Shake Drivers */}
                 <StabilityWaveform
                   samples={dynamics.shakeHistory}
                   grade={metrics.stabilityGrade}
                   vibrationG={dynamics.vibrationG}
                   displacementMm={dynamics.dragDisplacementMm}
                   autoSteadyActive={dynamics.autoSteadyActive}
+                  drivers={dynamics.drivers}
+                  balanceScore={metrics.balanceScore}
                 />
 
-                {/* Conditional Structural Flutter Alert */}
+                {/* Conditional Structural Flutter / Imbalance Alert */}
                 <AnimatePresence initial={false}>
                   {dynamics.flutterWarning && (
                     <motion.div
@@ -186,11 +188,17 @@ export function TelemetryWing({
                         <span className="font-semibold text-[#FECACA]">
                           {metrics.stabilityGrade === "Critical Flutter"
                             ? "Critical Flutter"
-                            : "High Drag Buffet"}
+                            : dynamics.drivers.imbalanceLoad >= 28 &&
+                                dynamics.drivers.leanDirection !== "Balanced"
+                              ? `Unbalanced (${dynamics.drivers.leanDirection})`
+                              : "High Drag Buffet"}
                         </span>
                         <span className="mx-1 text-[#E05252]/70">·</span>
                         <span className="text-[#FCA5A5]/90">
-                          Streamline nose or lower speed
+                          {dynamics.drivers.imbalanceLoad >= 28 &&
+                          dynamics.drivers.leanDirection !== "Balanced"
+                            ? "Mirror or smooth uneven drag"
+                            : "Streamline nose or lower speed"}
                         </span>
                       </div>
                     </motion.div>

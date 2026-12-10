@@ -53,6 +53,16 @@ export interface BoundsMm {
   depth: number;
 }
 
+export type LeanDirection = "Balanced" | "Port" | "Stbd";
+
+export interface ShakeDriverBreakdown {
+  dragLoad: number;
+  sizeLoad: number;
+  imbalanceLoad: number;
+  sizeMultiplier: number;
+  leanDirection: LeanDirection;
+}
+
 export interface AeroMetricsSnapshot {
   dragCoefficient: number;
   liftToDragRatio: number;
@@ -68,6 +78,9 @@ export interface AeroMetricsSnapshot {
   wakeIntensity: number;
   stabilityScore: number;
   stabilityGrade: StabilityGrade;
+  asymmetrySigned: number;
+  balanceScore: number;
+  dragDelta: number;
   sampledAt: number;
 }
 
@@ -76,8 +89,10 @@ export interface AeroDynamicsSnapshot {
   vibrationG: number;
   pitchDeg: number;
   rollDeg: number;
+  yawDeg: number;
   flutterWarning: boolean;
   autoSteadyActive: boolean;
+  drivers: ShakeDriverBreakdown;
   shakeHistory: readonly number[];
 }
 

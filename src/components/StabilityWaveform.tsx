@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { StabilityGrade } from "../types";
+import type { ShakeDriverBreakdown, StabilityGrade } from "../types";
 
 interface StabilityWaveformProps {
   samples: readonly number[];
@@ -7,6 +7,8 @@ interface StabilityWaveformProps {
   vibrationG: number;
   displacementMm: number;
   autoSteadyActive: boolean;
+  drivers: ShakeDriverBreakdown;
+  balanceScore: number;
 }
 
 const GRADE_STROKE: Record<StabilityGrade, string> = {
@@ -17,9 +19,16 @@ const GRADE_STROKE: Record<StabilityGrade, string> = {
   "Critical Flutter": "#F43F5E",
 };
 
+function driverBarColor(percent: number): string {
+  if (percent >= 72) return "#E05252";
+  if (percent >= 42) return "#E59A3C";
+  if (percent >= 18) return "#67B7E1";
+  return "#3EC98A";
+}
+
 /**
- * Real-time scrolling aerodynamic vibration & flutter seismograph.
- * Zero-pill, hairline-framed aerospace oscilloscope synced to live 6-DOF shake.
+ * Real-time scrolling aerodynamic vibration & flutter seismograph with
+ * live Drag, Size, and Balance shake-driver breakdown.
  */
 export function StabilityWaveform({
   samples,
@@ -27,6 +36,8 @@ export function StabilityWaveform({
   vibrationG,
   displacementMm,
   autoSteadyActive,
+  drivers,
+  balanceScore,
 }: StabilityWaveformProps) {
   const gradId = useId();
   const width = 216;
@@ -56,8 +67,23 @@ export function StabilityWaveform({
     areaPath = `M 0 ${midY.toFixed(1)} L ${pts.join(" L ")} L ${width} ${midY.toFixed(1)} Z`;
   }
 
+  const dragColor = driverBarColor(drivers.dragLoad);
+  const sizeColor = drivers.sizeLoad >= 76 ? "#E59A3C" : "#67B7E1";
+  const balanceColor =
+    drivers.leanDirection === "Balanced"
+      ? "#3EC98A"
+      : drivers.imbalanceLoad >= 42
+        ? "#E05252"
+        : "#E59A3C";
+  const balanceLabel =
+    drivers.leanDirection === "Port"
+      ? "‹ Port"
+      : drivers.leanDirection === "Stbd"
+        ? "Stbd ›"
+        : `${Math.round(balanceScore)}%`;
+
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       <div className="relative overflow-hidden rounded-lg border border-white/[0.08] bg-[#070A0F]/95 px-2 py-1">
         <svg
           viewBox={`0 0 ${width} ${height}`}
@@ -128,11 +154,83 @@ export function StabilityWaveform({
           Load{" "}
           <span
             className="font-medium"
-            style={{ color: vibrationG >= 1.25 ? "#E05252" : "#DCE6F2" }}
+            style={{ color: vibrationG >= 1.2 ? "#E05252" : "#DCE6F2" }}
           >
             {vibrationG.toFixed(2)} g
           </span>
         </span>
+      </div>
+
+      {/* Zero-Pill 3-Column Shake Drivers Strip: Drag / Size / Balance */}
+      <div
+        className="grid grid-cols-3 border-t border-white/[0.07] pt-2 tabular-nums"
+        aria-label="Live Shake Drivers"
+      >
+        <div className="border-r border-white/[0.07] pr-2">
+          <div className="font-sans text-[9px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+            Drag
+          </div>
+          <div
+            className="mt-0.5 font-mono text-[11px] font-semibold leading-tight"
+            style={{ color: dragColor }}
+          >
+            {drivers.dragLoad}%
+          </div>
+          <div className="mt-1 h-[2px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full transition-all duration-200"
+              style={{
+                width: `${Math.max(4, drivers.dragLoad)}%`,
+                backgroundColor: dragColor,
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="border-r border-white/[0.07] px-2">
+          <div className="font-sans text-[9px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+            Size
+          </div>
+          <div
+            className="mt-0.5 font-mono text-[11px] font-semibold leading-tight"
+            style={{ color: sizeColor }}
+          >
+            {drivers.sizeMultiplier.toFixed(1)}×
+          </div>
+          <div className="mt-1 h-[2px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full transition-all duration-200"
+              style={{
+                width: `${Math.max(8, drivers.sizeLoad)}%`,
+                backgroundColor: sizeColor,
+              }}
+            />
+          </div>
+        </div>
+
+        <div
+          className="pl-2"
+          title={`Lateral balance: ${Math.round(balanceScore)}% (${drivers.leanDirection})`}
+        >
+          <div className="font-sans text-[9px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+            Balance
+          </div>
+          <div
+            className="mt-0.5 truncate font-mono text-[11px] font-semibold leading-tight"
+            style={{ color: balanceColor }}
+          >
+            {balanceLabel}
+          </div>
+          <div className="mt-1 h-[2px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full transition-all duration-200"
+              style={{
+                width: `${Math.max(8, Math.round(balanceScore))}%`,
+                backgroundColor: balanceColor,
+              }}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );

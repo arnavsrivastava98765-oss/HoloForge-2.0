@@ -107,3 +107,110 @@ test("math utilities are deterministic and safe", () => {
   assert.equal(formatBytes(2048), "2.0 KB");
   assert.equal(formatDuration(95), "1h 35m");
 });
+
+test("AeroMetrics scales frontal area by scale^2 and mass by scale^3 when displayScale changes", () => {
+  const metrics = new AeroMetrics();
+  const wind = AeroMetrics.windVector(3, new Vector3());
+  const geometry = createPresetGeometry("drone-wing");
+
+  const base = metrics.compute({
+    geometry,
+    windDirection: wind,
+    realWidthMm: 240,
+    speedKmh: 120,
+    angleOfAttackDeg: 3,
+    displayScale: 1,
+  });
+  const scaled = metrics.compute({
+    geometry,
+    windDirection: wind,
+    realWidthMm: 240,
+    speedKmh: 120,
+    angleOfAttackDeg: 3,
+    displayScale: 1.5,
+  });
+  geometry.dispose();
+
+  const areaRatio = scaled.frontalAreaCm2 / base.frontalAreaCm2;
+  const massRatio = scaled.massGrams / base.massGrams;
+  const forceRatio = scaled.dragForceNewtons / base.dragForceNewtons;
+
+  assert.ok(
+    Math.abs(areaRatio - 2.25) < 0.08,
+    `expected 1.5^2=2.25 area ratio, got ${areaRatio.toFixed(3)}`,
+  );
+  assert.ok(
+    Math.abs(massRatio - 3.375) < 0.12,
+    `expected 1.5^3=3.375 mass ratio, got ${massRatio.toFixed(3)}`,
+  );
+  assert.ok(
+    Math.abs(forceRatio - 2.25) < 0.1,
+    `expected drag force to scale with frontal area (~2.25x), got ${forceRatio.toFixed(3)}`,
+  );
+});
+
+test("AeroMetrics detects uneven one-sided geometry asymmetry and lowers balanceScore", () => {
+  const metrics = new AeroMetrics();
+  const wind = AeroMetrics.windVector(3, new Vector3());
+  const geometry = createPresetGeometry("drone-wing");
+
+  const symmetric = metrics.compute({
+    geometry,
+    windDirection: wind,
+    realWidthMm: 240,
+    speedKmh: 120,
+    angleOfAttackDeg: 3,
+  });
+
+  assert.ok(
+    Math.abs(symmetric.asymmetrySigned) < 0.02,
+    `expected symmetric drone wing asymmetry near 0, got ${symmetric.asymmetrySigned}`,
+  );
+  assert.ok(
+    symmetric.balanceScore >= 96,
+    `expected symmetric drone wing balance >= 96, got ${symmetric.balanceScore}`,
+  );
+  assert.equal(symmetric.dragDelta, 0);
+
+  // Deform starboard (+Z) side into a blunt high-drag bulge
+  const pos = geometry.getAttribute("position");
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (z > 0.25) {
+      const weight = Math.min(1, (z - 0.25) / 0.8);
+      pos.setY(i, y * (1 + weight * 2.6));
+      pos.setX(i, x - weight * 0.25);
+    }
+  }
+  pos.needsUpdate = true;
+  geometry.computeVertexNormals();
+
+  const asymmetric = metrics.compute({
+    geometry,
+    windDirection: wind,
+    realWidthMm: 240,
+    speedKmh: 120,
+    angleOfAttackDeg: 3,
+  });
+  geometry.dispose();
+
+  assert.ok(
+    asymmetric.asymmetrySigned > 0.08,
+    `expected starboard bulge to yield positive asymmetrySigned, got ${asymmetric.asymmetrySigned}`,
+  );
+  assert.ok(
+    asymmetric.balanceScore < 90,
+    `expected unbalanced bulge to drop balanceScore below 90, got ${asymmetric.balanceScore}`,
+  );
+  assert.ok(
+    asymmetric.dragDelta > 0,
+    `expected blunt starboard bulge to increase dragDelta > 0, got ${asymmetric.dragDelta}`,
+  );
+  assert.ok(
+    asymmetric.stabilityScore < symmetric.stabilityScore,
+    "asymmetric drag bulge should lower stabilityScore",
+  );
+});
+

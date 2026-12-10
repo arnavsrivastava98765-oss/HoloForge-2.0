@@ -26,6 +26,8 @@ export interface AeroInput {
   windDirection: Vector3;
   /** Real-world width in millimetres for the active preset. */
   realWidthMm: number;
+  /** Live visual/physical scale multiplier (scales frontal area by scale^2 and mass by scale^3). */
+  displayScale?: number;
   /** Airflow velocity in km/h (used for drag force & Reynolds turbulence scaling). */
   speedKmh?: number;
   /** Angle of attack in degrees (used for stall separation turbulence). */
@@ -62,6 +64,7 @@ export class AeroMetrics {
   private readonly up = new Vector3(0, 1, 0);
 
   private last: AeroMetricsSnapshot | null = null;
+  private baselineCd: number | null = null;
 
   public get sparkline(): readonly number[] {
     return this.history;
@@ -74,6 +77,7 @@ export class AeroMetrics {
   public reset(): void {
     this.history.length = 0;
     this.last = null;
+    this.baselineCd = null;
   }
 
   /**
@@ -84,6 +88,7 @@ export class AeroMetrics {
     const {
       geometry,
       realWidthMm,
+      displayScale = 1,
       speedKmh = 120,
       angleOfAttackDeg = 3,
     } = input;
@@ -118,6 +123,10 @@ export class AeroMetrics {
     let separationIntegral = 0;
     let bluffStagnationIntegral = 0;
     let totalArea = 0;
+    let dragMomentZ = 0;
+    let absDragMomentZ = 0;
+    let areaMomentZ = 0;
+    let absAreaMomentZ = 0;
 
     let minX = Infinity;
     let minY = Infinity;
@@ -157,13 +166,21 @@ export class AeroMetrics {
       this.faceNormal.divideScalar(doubleArea);
       totalArea += area;
 
+      const centroidZ = (this.a.z + this.b.z + this.c.z) / 3;
+      areaMomentZ += area * centroidZ;
+      absAreaMomentZ += area * Math.abs(centroidZ);
+
       const incidence = -this.faceNormal.dot(this.wind);
 
       if (incidence > 0) {
         const projected = area * incidence;
         frontalArea += projected;
         // Pressure drag scales with the square of the incidence angle.
-        dragIntegral += projected * incidence;
+        const dragContribution = projected * incidence;
+        dragIntegral += dragContribution;
+        dragMomentZ += dragContribution * centroidZ;
+        absDragMomentZ += dragContribution * Math.abs(centroidZ);
+
         if (incidence > 0.58) {
           bluffStagnationIntegral += area * (incidence - 0.58);
         }
@@ -188,9 +205,10 @@ export class AeroMetrics {
       return this.emptySnapshot();
     }
 
-    // Scene units -> real millimetres, driven by the preset's real width.
+    // Scene units -> real millimetres, driven by the preset's real width & live display scale.
+    const safeScale = clamp(displayScale, 0.4, 2.2);
     const sceneWidth = Math.max(1e-6, maxX - minX);
-    const mmPerUnit = realWidthMm / sceneWidth;
+    const mmPerUnit = (realWidthMm * safeScale) / sceneWidth;
     const cmPerUnit = mmPerUnit / 10;
 
     const frontalAreaCm2 = frontalArea * cmPerUnit * cmPerUnit;
@@ -203,11 +221,32 @@ export class AeroMetrics {
       2.4,
     );
 
+    if (this.baselineCd === null) {
+      this.baselineCd = dragCoefficient;
+    }
+    const dragDelta = dragCoefficient - this.baselineCd;
+
     const liftCoefficient = (liftIntegral / referenceArea) * CD_NORMALISATION;
     const liftToDragRatio = clamp(
       Math.abs(liftCoefficient) / Math.max(0.012, dragCoefficient),
       0,
       42,
+    );
+
+    // Port (-Z) vs Starboard (+Z) aerodynamic drag torque & mass distribution asymmetry
+    const dragTorqueNorm =
+      absDragMomentZ > 1e-6 ? clamp(dragMomentZ / absDragMomentZ, -1, 1) : 0;
+    const massBiasNorm =
+      absAreaMomentZ > 1e-6 ? clamp(areaMomentZ / absAreaMomentZ, -1, 1) : 0;
+    const rawAsymmetry = clamp(
+      dragTorqueNorm * 0.68 + massBiasNorm * 0.32,
+      -1,
+      1,
+    );
+    // Clean micro-floating-point symmetry tolerance so centered CAD meshes read exact 0.0 / 100%
+    const asymmetrySigned = Math.abs(rawAsymmetry) < 0.012 ? 0 : rawAsymmetry;
+    const balanceScore = Math.round(
+      clamp(100 - Math.pow(Math.abs(asymmetrySigned), 0.85) * 145, 8, 100),
     );
 
     // Deterministic fluid turbulence & separation model driven directly by geometry
@@ -234,15 +273,25 @@ export class AeroMetrics {
     const dragForceNewtons =
       0.5 * AIR_DENSITY_KG_M3 * velocityMs * velocityMs * dragCoefficient * frontalAreaM2;
 
-    // Aerodynamic stability score (0-100) combining wake separation, drag load, AoA stall, and L/D efficiency
-    const turbulencePenalty = turbulenceIndex * 0.56;
-    const dragPenalty = clamp((dragCoefficient - 0.35) / 1.15, 0, 1) * 18;
-    const forceLoadPenalty = clamp(dragForceNewtons / 68, 0, 1) * 18;
+    // Aerodynamic stability score (0-100): combines wake separation, drag load, drag-graph trend,
+    // physical asymmetry imbalance, AoA stall, and L/D efficiency.
+    const turbulencePenalty = turbulenceIndex * 0.54;
+    const dragPenalty = clamp((dragCoefficient - 0.44) / 0.95, 0, 1.15) * 20;
+    const dragDeltaPenalty = clamp(dragDelta / 0.32, -0.25, 1) * 12;
+    const forceLoadPenalty = clamp(dragForceNewtons / 68, 0, 1) * 16;
+    const imbalancePenalty = clamp(Math.abs(asymmetrySigned) * 44, 0, 26);
     const aoaPenalty = clamp((Math.abs(angleOfAttackDeg) - 6) / 14, 0, 1) * 12;
-    const liftBonus = clamp(liftToDragRatio / 10, 0, 1) * 6;
+    const liftBonus = clamp(liftToDragRatio / 10, 0, 1) * 7;
     const stabilityScore = Math.round(
       clamp(
-        100 - turbulencePenalty - dragPenalty - forceLoadPenalty - aoaPenalty + liftBonus,
+        100 -
+          turbulencePenalty -
+          dragPenalty -
+          dragDeltaPenalty -
+          forceLoadPenalty -
+          imbalancePenalty -
+          aoaPenalty +
+          liftBonus,
         6,
         99,
       ),
@@ -276,6 +325,9 @@ export class AeroMetrics {
       wakeIntensity: safeNumber(wakeIntensity, 0.1),
       stabilityScore,
       stabilityGrade,
+      asymmetrySigned: safeNumber(asymmetrySigned, 0),
+      balanceScore,
+      dragDelta: safeNumber(dragDelta, 0),
       sampledAt: performance.now(),
     };
 
@@ -308,6 +360,9 @@ export class AeroMetrics {
       wakeIntensity: 0,
       stabilityScore: 100,
       stabilityGrade: "Rock Solid",
+      asymmetrySigned: 0,
+      balanceScore: 100,
+      dragDelta: 0,
       sampledAt: performance.now(),
     };
     this.last = snapshot;

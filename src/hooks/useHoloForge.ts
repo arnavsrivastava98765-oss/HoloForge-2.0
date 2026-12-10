@@ -67,6 +67,9 @@ const INITIAL_METRICS: AeroMetricsSnapshot = {
   wakeIntensity: 0,
   stabilityScore: 100,
   stabilityGrade: "Rock Solid",
+  asymmetrySigned: 0,
+  balanceScore: 100,
+  dragDelta: 0,
   sampledAt: 0,
 };
 
@@ -75,9 +78,17 @@ const INITIAL_DYNAMICS: AeroDynamicsSnapshot = {
   vibrationG: 0,
   pitchDeg: 0,
   rollDeg: 0,
+  yawDeg: 0,
   flutterWarning: false,
   autoSteadyActive: false,
   shakeHistory: [],
+  drivers: {
+    dragLoad: 0,
+    sizeLoad: 38,
+    imbalanceLoad: 0,
+    sizeMultiplier: 1,
+    leanDirection: "Balanced",
+  },
 };
 
 const INITIAL_READOUT: GestureReadout = {

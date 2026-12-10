@@ -1,5 +1,9 @@
 import { Euler, Vector3 } from "three";
-import type { AeroDynamicsSnapshot } from "../types";
+import type {
+  AeroDynamicsSnapshot,
+  LeanDirection,
+  ShakeDriverBreakdown,
+} from "../types";
 import { clamp, clamp01, damp } from "../utils/math";
 
 const SHAKE_HISTORY_LENGTH = 60;
@@ -19,16 +23,30 @@ export interface AeroPhysicsInput {
   dragForceNewtons: number;
   turbulenceIndex: number;
   stabilityScore: number;
+  frontalAreaCm2?: number;
+  massGrams?: number;
+  asymmetrySigned?: number;
+  balanceScore?: number;
+  dragDelta?: number;
   reducedMotion?: boolean;
 }
+
+const DEFAULT_DRIVERS: ShakeDriverBreakdown = {
+  dragLoad: 0,
+  sizeLoad: 38,
+  imbalanceLoad: 0,
+  sizeMultiplier: 1,
+  leanDirection: "Balanced",
+};
 
 /**
  * Pure, zero-GC 6-DOF spring-tethered aerodynamic rigid-body solver.
  *
- * Models a wind-tunnel sting mount:
- * - Downstream drag pushback proportional to live drag force & Cd
- * - Lift heave and angle-of-attack aerodynamic pitching torque
- * - Multi-harmonic Kármán vortex buffeting and structural flutter
+ * Models a wind-tunnel sting mount where motion is driven directly by design geometry:
+ * - Calm low-drag deadzone: sleek balanced airfoils (Cd <= 0.48) stay nearly glass-still
+ * - Monotonic Drag & ΔCd escalation: higher Cd or rising Drag Graph (+ΔCd) rapidly intensifies buffet/flutter
+ * - Size & Mass inertia: larger frontal area increases downstream pushback; heavier mass sways slower
+ * - Asymmetric roll-toddle & yaw: uneven left/right drag tilts and toddles toward the higher-drag side
  * - Auto-Steady sculpting lock that smoothly stabilizes the specimen during strokes
  */
 export class AeroPhysics {
@@ -58,6 +76,7 @@ export class AeroPhysics {
   private dragDisplacementMm = 0;
   private flutterWarning = false;
   private autoSteadyActive = false;
+  private drivers: ShakeDriverBreakdown = { ...DEFAULT_DRIVERS };
 
   private readonly shakeRing = new Float32Array(SHAKE_HISTORY_LENGTH);
   private readonly shakeOrdered: number[] = new Array(SHAKE_HISTORY_LENGTH).fill(0);
@@ -81,6 +100,7 @@ export class AeroPhysics {
     this.dragDisplacementMm = 0;
     this.flutterWarning = false;
     this.autoSteadyActive = false;
+    this.drivers = { ...DEFAULT_DRIVERS };
     this.shakeRing.fill(0);
     this.shakeOrdered.fill(0);
     this.shakeCursor = 0;
@@ -116,6 +136,44 @@ export class AeroPhysics {
 
     const activeFactor = this.windBlend * (1 - this.steadyBlend);
 
+    // Physical size, mass inertia, drag graph trend, and lateral imbalance parameters
+    const frontalAreaCm2 = input.frontalAreaCm2 ?? 200;
+    const massGrams = input.massGrams ?? 1000;
+    const asymmetrySigned = clamp(input.asymmetrySigned ?? 0, -1, 1);
+    const dragDelta = input.dragDelta ?? 0;
+
+    const areaRatio = clamp(frontalAreaCm2 / 200, 0.25, 4.5);
+    const massRatio = clamp(massGrams / 1000, 0.2, 5.5);
+    const inertiaFreqScale = clamp(1 / Math.sqrt(massRatio), 0.48, 1.55);
+
+    const cdExcess = clamp((input.dragCoefficient - 0.48) / 0.88, 0, 1.4);
+    const deltaBoost = clamp(dragDelta / 0.28, -0.25, 0.65);
+    const turbExcess = clamp((input.turbulenceIndex - 20) / 72, 0, 1.2);
+    const imbalanceAbs = clamp01(Math.abs(asymmetrySigned));
+    const imbalanceDrive = Math.pow(imbalanceAbs, 0.9) * 1.15;
+
+    const leanDirection: LeanDirection =
+      asymmetrySigned < -0.04
+        ? "Port"
+        : asymmetrySigned > 0.04
+          ? "Stbd"
+          : "Balanced";
+
+    this.drivers = {
+      dragLoad: Math.round(
+        clamp(
+          (cdExcess * 0.72 + Math.max(0, deltaBoost) * 0.45 + turbExcess * 0.28) *
+            100,
+          0,
+          100,
+        ),
+      ),
+      sizeLoad: Math.round(clamp((areaRatio / 2.6) * 100, 8, 100)),
+      imbalanceLoad: Math.round(clamp(imbalanceAbs * 140, 0, 100)),
+      sizeMultiplier: Number(areaRatio.toFixed(1)),
+      leanDirection,
+    };
+
     this.windDir.copy(input.windDirection);
     if (this.windDir.lengthSq() < 1e-8) {
       this.windDir.set(1, 0, 0);
@@ -142,50 +200,82 @@ export class AeroPhysics {
     } else {
       const speedNorm = clamp01((input.speedKmh - 20) / 280);
       const speedRatio = clamp(input.speedKmh / 140, 0.12, 2.25);
-      const cdFactor = clamp((input.dragCoefficient - 0.25) / 1.15, 0.04, 1.35);
-      const forceRatio = clamp(input.dragForceNewtons / 52, 0, 1.55);
+      const cdFactor = clamp((input.dragCoefficient - 0.2) / 1.15, 0.05, 1.45);
+      const forceRatio = clamp(input.dragForceNewtons / 45, 0, 2.2);
       const turbNorm = clamp01(input.turbulenceIndex / 100);
-      const instability = clamp01((100 - input.stabilityScore) / 100);
-      const buffetCurve = Math.pow(instability, 1.48);
       const jitterScale = input.reducedMotion ? 0.16 : 1.0;
 
-      // 1) Mean downstream drag pushback along wind axis (spring-damped sting mount)
-      const steadyPushback = clamp(
-        (0.018 + forceRatio * 0.34 + cdFactor * speedRatio * 0.145) * activeFactor,
+      // Steep nonlinear severity curve: glass-calm below Cd 0.48, escalating sharply with Cd, +ΔCd, turbulence & imbalance
+      const rawSeverity = clamp(
+        cdExcess * 0.54 +
+          turbExcess * 0.32 +
+          Math.max(0, deltaBoost) * 0.38 +
+          imbalanceDrive * 0.48 -
+          Math.max(0, -deltaBoost) * 0.22,
         0,
-        0.64,
+        1.55,
+      );
+      const speedDrive = 0.22 + Math.pow(speedNorm, 1.25) * 1.18;
+      const shakeIntensity = Math.pow(rawSeverity, 1.85) * speedDrive;
+
+      // 1) Mean downstream drag pushback scaled by physical frontal area & drag force
+      const steadyPushback = clamp(
+        (forceRatio * 0.24 + cdFactor * speedRatio * areaRatio * 0.09) *
+          activeFactor,
+        0,
+        0.78,
       );
 
-      // 2) Mean lift heave & aerodynamic pitching response
+      // 2) Mean lift heave, AoA pitching, and asymmetric drag-torque roll/yaw lean
       const aoaRad = (input.angleOfAttackDeg * Math.PI) / 180;
       const liftEfficiency = clamp(input.liftToDragRatio / 8, 0, 1);
       const liftHeave = clamp(
-        (liftEfficiency * (0.045 + speedNorm * 0.075) +
-          Math.sin(aoaRad) * 0.06 * (0.4 + speedNorm)) *
+        (liftEfficiency * (0.042 + speedNorm * 0.07) +
+          Math.sin(aoaRad) * 0.055 * (0.4 + speedNorm)) *
           activeFactor,
         -0.16,
         0.18,
       );
 
       const steadyPitch = clamp(
-        (aoaRad * (0.28 + speedNorm * 0.36) - cdFactor * speedNorm * 0.085) *
+        (aoaRad * (0.28 + speedNorm * 0.36) -
+          cdFactor * speedNorm * Math.sqrt(areaRatio) * 0.075) *
           activeFactor,
-        -0.26,
-        0.26,
+        -0.28,
+        0.28,
+      );
+
+      // Higher-drag side gets pushed back (yaw) and dips/tilts (roll)
+      const steadyYaw = clamp(
+        -asymmetrySigned *
+          (0.14 + speedNorm * 0.24) *
+          Math.sqrt(areaRatio) *
+          activeFactor,
+        -0.34,
+        0.34,
+      );
+      const steadyRoll = clamp(
+        asymmetrySigned * (0.11 + speedNorm * 0.2) * activeFactor,
+        -0.28,
+        0.28,
       );
 
       this.targetPosition
         .copy(this.windDir)
         .multiplyScalar(steadyPushback)
-        .addScaledVector(this.upAxis, liftHeave);
-      this.targetRotation.set(0, 0, steadyPitch);
+        .addScaledVector(this.upAxis, liftHeave)
+        .addScaledVector(
+          this.sideAxis,
+          asymmetrySigned * 0.055 * Math.sqrt(areaRatio) * activeFactor,
+        );
+      this.targetRotation.set(steadyRoll, steadyYaw, steadyPitch);
 
-      // 3) Live multi-harmonic Kármán vortex shedding & structural flutter tremor
-      // Superimposed cleanly over the spring-damped mean pose so fast shake stays razor-crisp
+      // 3) Mass-scaled Kármán vortex shedding, structural flutter & lopsided roll-toddle
       const t = input.timeSeconds;
-      const fBase = 6.2 + speedNorm * 11.5 + turbNorm * 4.5;
+      const fBase = (6.4 + speedNorm * 11.2 + turbNorm * 4.4) * inertiaFreqScale;
       const fMid = fBase * 1.73;
       const fFlutter = fBase * 2.87;
+      const fToddle = (4.2 + speedNorm * 4.6) * inertiaFreqScale;
 
       const waveA = Math.sin(t * fBase + 0.4);
       const waveB = Math.sin(t * fMid + 1.9);
@@ -193,6 +283,8 @@ export class AeroPhysics {
       const waveSide =
         Math.cos(t * fBase * 0.88 + 0.7) * 0.65 +
         Math.sin(t * fMid * 1.15) * 0.35;
+      const toddleWave =
+        Math.sin(t * fToddle + 0.6) + 0.45 * Math.sin(t * fToddle * 2.0 + 1.2);
 
       const flutterBoost = clamp01((52 - input.stabilityScore) / 38);
       const harmonicMix =
@@ -200,58 +292,85 @@ export class AeroPhysics {
         waveB * 0.34 +
         waveC * (0.22 + flutterBoost * 0.48);
 
+      // Zero artificial floor: low-drag calm designs stay practically motionless
+      const areaAmpScale = clamp(Math.pow(areaRatio, 0.22), 0.78, 1.38);
       const posBuffetAmp =
-        (0.002 + buffetCurve * (0.068 + speedNorm * 0.082)) *
+        shakeIntensity *
+        (0.115 + speedNorm * 0.085) *
+        areaAmpScale *
         activeFactor *
         jitterScale;
 
       const gustSurge =
         (waveB * 0.55 + waveC * 0.45) *
-        (0.003 + buffetCurve * 0.058 * (0.5 + speedNorm)) *
+        shakeIntensity *
+        (0.085 + speedNorm * 0.065) *
+        areaAmpScale *
         activeFactor *
         jitterScale;
 
       const rotBuffetAmp =
-        (0.004 + buffetCurve * (0.14 + speedNorm * 0.14)) *
+        shakeIntensity *
+        (0.24 + speedNorm * 0.16) *
         activeFactor *
         jitterScale;
+
+      const toddleAmp =
+        imbalanceDrive *
+        (0.075 + speedNorm * 0.095) *
+        activeFactor *
+        jitterScale;
+      const asymSign = asymmetrySigned >= 0 ? 1 : -1;
 
       this.buffetPosition
         .copy(this.windDir)
         .multiplyScalar(gustSurge)
         .addScaledVector(this.upAxis, harmonicMix * posBuffetAmp)
-        .addScaledVector(this.sideAxis, waveSide * posBuffetAmp * 0.88);
+        .addScaledVector(
+          this.sideAxis,
+          waveSide * posBuffetAmp * 0.88 +
+            asymSign * toddleWave * toddleAmp * 0.26,
+        );
 
       this.buffetRotation.set(
-        (waveSide * 0.72 + waveC * 0.28) * rotBuffetAmp * 1.15,
+        (waveSide * 0.72 + waveC * 0.28) * rotBuffetAmp * 1.15 +
+          asymSign * toddleWave * toddleAmp * 1.35,
         (Math.sin(t * fBase * 0.76 + 2.3) * 0.65 + waveC * 0.35) *
           rotBuffetAmp *
-          0.72,
+          0.72 -
+          asymSign * toddleWave * toddleAmp * 0.9,
         (waveA * 0.44 - waveB * 0.36 + waveC * (0.2 + flutterBoost * 0.36)) *
           rotBuffetAmp,
       );
 
-      // Compute normalized signed waveform signal (-1..1) and physical RMS G-load
-      const signalAmp = clamp01(0.05 + buffetCurve * (0.82 + speedNorm * 0.42));
-      this.latestShakeSignal = clamp(harmonicMix * signalAmp, -1, 1);
+      // Normalized signed seismograph signal (-1..1) and physical RMS G-load
+      const signalAmp = clamp01(Math.pow(shakeIntensity, 0.72) * 1.95);
+      const combinedWave =
+        imbalanceAbs > 0.05
+          ? harmonicMix * 0.7 + toddleWave * 0.25 * asymSign
+          : harmonicMix;
+      this.latestShakeSignal = clamp(combinedWave * signalAmp, -1, 1);
 
       const targetG =
-        (0.03 + buffetCurve * (2.25 + speedNorm * 2.45 + flutterBoost * 1.15)) *
+        shakeIntensity *
+        (4.85 + speedNorm * 1.85 + flutterBoost * 1.65) *
         activeFactor;
       this.vibrationG = damp(this.vibrationG, targetG, 0.018, dt);
 
       this.flutterWarning =
         input.enabled &&
         !this.autoSteadyActive &&
-        (input.stabilityScore < 48 || this.vibrationG >= 1.25);
+        (input.stabilityScore < 48 ||
+          this.vibrationG >= 1.2 ||
+          this.drivers.imbalanceLoad >= 42);
     }
 
-    // Second-order spring-damper integration for mean sting deflection (stiffens during Auto-Steady lock)
+    // Mass-scaled second-order spring-damper integration (heavier mass sways slower; Auto-Steady locks stiff)
     const lockBoost = this.steadyBlend;
-    const kPos = 44 + lockBoost * 96;
-    const cPos = 10.2 + lockBoost * 14.5;
-    const kRot = 48 + lockBoost * 102;
-    const cRot = 10.8 + lockBoost * 15.0;
+    const kPos = 48 / Math.pow(massRatio, 0.45) + lockBoost * 98;
+    const cPos = 10.6 / Math.pow(massRatio, 0.22) + lockBoost * 14.5;
+    const kRot = 52 / Math.pow(massRatio, 0.55) + lockBoost * 104;
+    const cRot = 11.0 / Math.pow(massRatio, 0.26) + lockBoost * 15.0;
 
     const subSteps = dt > 0.02 ? 2 : 1;
     const subDt = dt / subSteps;
@@ -340,9 +459,11 @@ export class AeroPhysics {
       vibrationG: this.vibrationG,
       pitchDeg: this.rotation.z * RAD_TO_DEG,
       rollDeg: this.rotation.x * RAD_TO_DEG,
+      yawDeg: this.rotation.y * RAD_TO_DEG,
       flutterWarning: this.flutterWarning,
       autoSteadyActive: this.autoSteadyActive,
       shakeHistory: this.shakeOrdered.slice(),
+      drivers: { ...this.drivers },
     };
   }
 }
