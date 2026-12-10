@@ -4,14 +4,19 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  DirectionalLight,
   DoubleSide,
   FogExp2,
+  FrontSide,
   Group,
+  HemisphereLight,
   MOUSE,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
   PlaneGeometry,
+  PMREMGenerator,
+  PointLight,
   Points,
   PointsMaterial,
   Raycaster,
@@ -23,8 +28,10 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -47,6 +54,7 @@ import { downloadArrayBuffer, sanitiseFilename } from "../utils/download";
 import { clamp, damp, mulberry32 } from "../utils/math";
 import { AeroMetrics } from "./AeroMetrics";
 import { AeroPhysics } from "./AeroPhysics";
+import { HoloProjectorStage } from "./HoloProjectorStage";
 import { SculptMesh } from "./SculptMesh";
 import {
   createFloorGridMaterial,
@@ -58,6 +66,8 @@ import {
 } from "./shaders";
 import { SpatialField } from "./SpatialField";
 import { WindTunnel } from "./WindTunnel";
+import { WingHologramAnimator } from "./WingHologramAnimator";
+import { WingSkeleton } from "./WingSkeleton";
 
 export interface HoloEngineCallbacks extends Partial<EngineCallbacks> {
   onFps?: (fps: number) => void;
@@ -141,7 +151,12 @@ export class HoloEngine {
   private readonly modelGroup = new Group();
   private readonly surface: SurfaceMaterialBundle;
   private readonly sculpt: SculptMesh;
-  private readonly wireframe: Mesh<BufferGeometry, MeshBasicMaterial>;
+  private readonly wireframe: Mesh<BufferGeometry, ShaderMaterial>;
+  private readonly wingSkeleton: WingSkeleton;
+  private readonly wingAnimator = new WingHologramAnimator();
+  private readonly projectorStage: HoloProjectorStage;
+  private readonly emitterLight: PointLight;
+  private readonly envTarget: WebGLRenderTarget;
   private readonly spatialField = new SpatialField();
   private readonly metrics = new AeroMetrics();
   private readonly aeroPhysics = new AeroPhysics();
@@ -160,6 +175,11 @@ export class HoloEngine {
   private readonly brushRing: Mesh<RingGeometry, MeshBasicMaterial>;
   private readonly handReticles: Record<"left" | "right", HandReticle>;
   private readonly dust: Points<BufferGeometry, PointsMaterial>;
+
+  private specimenMinY = -0.32;
+  private specimenMaxY = 0.36;
+  private specimenHalfSpan = 1.35;
+  private specimenHalfChord = 0.52;
 
   private readonly resizeObserver: ResizeObserver;
 
@@ -305,27 +325,41 @@ export class HoloEngine {
       this.composer.addPass(this.outputPass);
     }
 
+    // Procedural studio PBR reflections + warm/cool lighting for machined holo-projector hardware
+    const pmrem = new PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envTarget.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    const keyLight = new DirectionalLight("#e8f1ff", 1.85);
+    keyLight.position.set(3.2, 5.4, 3.6);
+    this.scene.add(keyLight);
+
+    const hemiLight = new HemisphereLight("#6f93bf", "#0a101a", 0.78);
+    this.scene.add(hemiLight);
+
+    this.emitterLight = new PointLight("#4ec2f7", 2.2, 6.2, 1.8);
+    this.emitterLight.position.set(0, -1.16, 0);
+    this.scene.add(this.emitterLight);
+
     this.surface = createSurfaceMaterials();
     this.sculpt = new SculptMesh(preset, this.surface.hologram);
-    this.sculpt.mesh.renderOrder = 1;
-
-    const wireMaterial = new MeshBasicMaterial({
-      color: "#7e97b8",
-      wireframe: true,
-      transparent: true,
-      opacity: 0.045,
-      depthWrite: false,
-    });
+    this.sculpt.mesh.renderOrder = 3;
 
     this.wireframe = new Mesh(
       this.sculpt.currentGeometry,
-      wireMaterial,
+      this.surface.wireframe,
     );
     this.wireframe.name = "holographic-wire-overlay";
     this.wireframe.scale.setScalar(1.0025);
-    this.wireframe.renderOrder = 2;
+    this.wireframe.renderOrder = 4;
+
+    this.wingSkeleton = new WingSkeleton(preset);
 
     this.modelGroup.name = "holoforge-model-group";
+    this.modelGroup.add(this.wingSkeleton.group);
     this.modelGroup.add(this.sculpt.mesh);
     this.sculpt.mesh.add(this.wireframe);
     this.scene.add(this.modelGroup);
@@ -341,6 +375,9 @@ export class HoloEngine {
     this.floor.position.y = -1.42;
     this.floor.renderOrder = 0;
     this.scene.add(this.floor);
+
+    this.projectorStage = new HoloProjectorStage();
+    this.scene.add(this.projectorStage.group);
 
     const symmetryBundle = createSymmetryPlaneMaterial();
     this.symmetryUniforms = symmetryBundle.uniforms;
@@ -392,6 +429,7 @@ export class HoloEngine {
     });
 
     this.spatialField.build(this.sculpt.currentGeometry);
+    this.syncSpecimenStageBounds();
 
     this.resizeObserver = new ResizeObserver(this.handleResize);
     this.resizeObserver.observe(this.host);
@@ -795,8 +833,35 @@ export class HoloEngine {
     this.brushPulse = 1;
   }
 
+  private syncSpecimenStageBounds(): void {
+    const geometry = this.sculpt.currentGeometry;
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox;
+    if (!box) {
+      return;
+    }
+
+    this.specimenMinY = box.min.y;
+    this.specimenMaxY = box.max.y;
+    this.specimenHalfSpan = Math.max(
+      0.35,
+      Math.max(Math.abs(box.min.z), Math.abs(box.max.z)),
+    );
+    this.specimenHalfChord = Math.max(
+      0.28,
+      (box.max.x - box.min.x) * 0.5,
+    );
+
+    this.projectorStage.setSpecimenBounds(
+      this.specimenHalfSpan,
+      this.specimenHalfChord,
+      this.specimenMinY,
+    );
+  }
+
   private afterGeometryChanged(): void {
     this.spatialField.build(this.sculpt.currentGeometry);
+    this.syncSpecimenStageBounds();
     this.updateSlicerHeight();
     this.refreshMetrics(true);
     this.emitHistoryState();
@@ -994,6 +1059,52 @@ export class HoloEngine {
 
     this.modelGroup.position.copy(this.aeroPhysics.position);
     this.modelGroup.rotation.copy(this.aeroPhysics.rotation);
+    this.modelGroup.updateMatrixWorld(false);
+
+    const holoState = this.wingAnimator.update({
+      deltaSeconds,
+      timeSeconds,
+      preset: this.preset,
+      windEnabled: this.wind.enabled,
+      speedKmh: this.wind.speedKmh,
+      angleOfAttackDeg: this.wind.angleOfAttackDeg,
+      liftToDragRatio: this.currentMetrics.liftToDragRatio,
+      sculpting: this.pointerSculpting || this.externalStroke,
+      visualMode: this.visualMode,
+      reducedMotion: this.reducedMotion,
+      minY: this.specimenMinY,
+      maxY: this.specimenMaxY,
+      halfSpan: this.specimenHalfSpan,
+    });
+
+    this.surface.uniforms.uFlexAmount.value = holoState.flexAmount;
+    this.surface.uniforms.uFlexSpan.value = holoState.flexSpan;
+    this.surface.uniforms.uBuildActive.value = holoState.buildActive;
+    this.surface.uniforms.uBuildY.value = holoState.skinBuildY;
+
+    this.wingSkeleton.update({
+      timeSeconds,
+      flexAmount: holoState.flexAmount,
+      flexSpan: holoState.flexSpan,
+      flapAngleRad: holoState.flapAngleRad,
+      buildActive: holoState.buildActive,
+      ribBuildY: holoState.ribBuildY,
+      skinBuildY: holoState.skinBuildY,
+      skeletonOpacity: holoState.skeletonOpacity,
+      slicerActive: this.surface.uniforms.uSlicerActive.value,
+      slicerHeight: this.surface.uniforms.uSlicerHeight.value,
+      groupMatrixWorld: this.modelGroup.matrixWorld,
+    });
+
+    this.projectorStage.update({
+      timeSeconds,
+      beamIntensity: holoState.beamIntensity,
+      buildActive: holoState.buildActive,
+      stageOpacity: holoState.stageOpacity,
+      gimbalOuterAngle: holoState.gimbalOuterAngle,
+      gimbalInnerAngle: holoState.gimbalInnerAngle,
+    });
+    this.emitterLight.intensity = 1.65 + holoState.beamIntensity * 1.15;
 
     if (
       (this.wind.enabled || this.aeroPhysics.position.lengthSq() > 1e-5) &&
@@ -1053,7 +1164,8 @@ export class HoloEngine {
     if (this.disposed) {
       return;
     }
-    this.dissolve = 1;
+    this.dissolve = 0;
+    this.wingAnimator.triggerBuild(1.25, this.reducedMotion);
     this.introAnim = { active: true, elapsed: 0, duration: 2.8 };
     this.camera.position.copy(this.introStartCam);
     this.camera.lookAt(this.controls.target);
@@ -1066,10 +1178,13 @@ export class HoloEngine {
     }
 
     this.preset = preset;
-    this.dissolve = 1;
+    this.dissolve = 0;
 
     this.sculpt.loadPreset(preset);
     this.wireframe.geometry = this.sculpt.currentGeometry;
+    this.wingSkeleton.loadPreset(preset);
+    this.syncSpecimenStageBounds();
+    this.wingAnimator.triggerBuild(1.05, this.reducedMotion);
 
     this.targetDisplayScale = 1;
     this.currentDisplayScale = 1;
@@ -1116,8 +1231,9 @@ export class HoloEngine {
       this.slicer.enabled = true;
     }
 
-    this.surface.uniforms.uSlicerActive.value =
-      this.slicer.enabled || mode === "slicer" ? 1 : 0;
+    const slicerOn = this.slicer.enabled || mode === "slicer";
+    this.surface.uniforms.uSlicerActive.value = slicerOn ? 1 : 0;
+    this.surface.hologram.side = slicerOn ? DoubleSide : FrontSide;
     this.updateSlicerHeight();
   }
 
@@ -1139,8 +1255,9 @@ export class HoloEngine {
 
   public setSlicer(settings: SlicerSettings): void {
     this.slicer = { ...settings };
-    this.surface.uniforms.uSlicerActive.value =
-      settings.enabled || this.visualMode === "slicer" ? 1 : 0;
+    const slicerOn = settings.enabled || this.visualMode === "slicer";
+    this.surface.uniforms.uSlicerActive.value = slicerOn ? 1 : 0;
+    this.surface.hologram.side = slicerOn ? DoubleSide : FrontSide;
     this.updateSlicerHeight();
   }
 
@@ -1465,10 +1582,12 @@ export class HoloEngine {
     this.controls.dispose();
 
     this.sculpt.dispose();
-    this.wireframe.material.dispose();
+    this.wingSkeleton.dispose();
+    this.projectorStage.dispose();
 
     this.surface.hologram.dispose();
     this.surface.heatmap.dispose();
+    this.surface.wireframe.dispose();
 
     this.floor.geometry.dispose();
     this.floor.material.dispose();
@@ -1488,6 +1607,7 @@ export class HoloEngine {
     this.dust.material.dispose();
 
     this.windTunnel.dispose();
+    this.envTarget.dispose();
 
     this.composer?.dispose();
     this.renderer.dispose();

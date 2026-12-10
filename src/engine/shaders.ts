@@ -2,6 +2,8 @@ import {
   AdditiveBlending,
   Color,
   DoubleSide,
+  FrontSide,
+  Matrix4,
   NormalBlending,
   Plane,
   ShaderMaterial,
@@ -10,8 +12,33 @@ import {
 } from "three";
 
 /**
+ * Shared GPU aeroelastic wingtip bending curve.
+ * Anchors the root at z = 0 and bends spanwise wingtips upward nonlinearly
+ * so outer skin, wireframe, internal ribs, spars, and moving flaps deform in lockstep.
+ */
+const AERO_FLEX_GLSL = /* glsl */ `
+  uniform float uFlexAmount;
+  uniform float uFlexSpan;
+
+  float aeroFlexY(float zPos) {
+    float safeSpan = max(uFlexSpan, 0.2);
+    float spanRatio = clamp(abs(zPos) / safeSpan, 0.0, 1.0);
+    float activeMask = smoothstep(0.0, 0.012, spanRatio);
+    return uFlexAmount * pow(max(spanRatio, 1e-4), 2.15) * activeMask;
+  }
+
+  vec3 aeroFlexNormal(vec3 n, float zPos) {
+    float safeSpan = max(uFlexSpan, 0.2);
+    float spanRatio = clamp(abs(zPos) / safeSpan, 0.0, 1.0);
+    float activeMask = smoothstep(0.0, 0.012, spanRatio);
+    float slope = sign(zPos) * (uFlexAmount * 2.15 / safeSpan) * pow(max(spanRatio, 1e-4), 1.15) * activeMask;
+    return normalize(vec3(n.x, n.y, n.z - n.y * slope));
+  }
+`;
+
+/**
  * Shared chunk injected into both surface shaders.
- * Keeps the slicer clipping band and wind uniforms identical between hologram and heatmap modes.
+ * Keeps slicer clipping, wind pressure overlays, wingtip flex, and laser build uniforms in sync.
  */
 const SURFACE_COMMON = /* glsl */ `
   uniform float uTime;
@@ -34,6 +61,10 @@ const SURFACE_COMMON = /* glsl */ `
   uniform vec3  uWindDirection;
   uniform float uWindStrength;
   uniform float uWindOverlay;
+  uniform float uBuildActive;
+  uniform float uBuildY;
+
+  ${AERO_FLEX_GLSL}
 
   varying vec3 vWorldPosition;
   varying vec3 vWorldNormal;
@@ -50,6 +81,17 @@ const SURFACE_COMMON = /* glsl */ `
     p *= 17.0;
     return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
   }
+
+  // Crisp procedural CAD micro-hex lattice for brushed titanium holographic skin
+  float hexLattice(vec2 p) {
+    p *= vec2(1.0, 1.1547);
+    vec2 h = vec2(1.0, 1.73205);
+    vec2 a = mod(p, h) - h * 0.5;
+    vec2 b = mod(p - h * 0.5, h) - h * 0.5;
+    vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+    float edgeDist = 0.5 - max(abs(gv.x), dot(abs(gv), normalize(h)));
+    return 1.0 - smoothstep(0.0, 0.055, edgeDist);
+  }
 `;
 
 const SURFACE_VERTEX = /* glsl */ `
@@ -58,10 +100,14 @@ const SURFACE_VERTEX = /* glsl */ `
   void main() {
     vLocalPosition = position;
 
-    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vec3 flexedPos = position;
+    flexedPos.y += aeroFlexY(position.z);
+    vec3 flexedNormal = aeroFlexNormal(normal, position.z);
+
+    vec4 worldPosition = modelMatrix * vec4(flexedPos, 1.0);
     vWorldPosition = worldPosition.xyz;
 
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vWorldNormal = normalize(mat3(modelMatrix) * flexedNormal);
     vViewDirection = normalize(cameraPosition - worldPosition.xyz);
 
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
@@ -89,8 +135,8 @@ const SURFACE_OVERLAYS = /* glsl */ `
       alpha += band * 0.5;
 
       float below = step(vWorldPosition.y, uSlicerHeight);
-      alpha *= mix(0.08, 1.0, below);
-      color *= mix(0.35, 1.0, below);
+      alpha *= mix(0.06, 1.0, below);
+      color *= mix(0.32, 1.0, below);
     }
 
     return color;
@@ -102,90 +148,133 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
   ${SURFACE_OVERLAYS}
 
   void main() {
+    // Stage-2 Bottom-Up Laser Assembly Materialization Sweep
+    float laserEdgeGlow = 0.0;
+    float laserWeaveGlow = 0.0;
+    if (uBuildActive > 0.005) {
+      float cellJitter = (hash13(floor(vLocalPosition * 26.0)) - 0.5) * 0.032;
+      float aboveScan = (vLocalPosition.y + cellJitter) - uBuildY;
+      if (aboveScan > 0.032) {
+        discard;
+      }
+      laserEdgeGlow = (1.0 - smoothstep(0.0, 0.044, abs(aboveScan))) * uBuildActive;
+      laserWeaveGlow = (1.0 - smoothstep(0.0, 0.22, max(0.0, -aboveScan))) * uBuildActive;
+    }
+
     vec3 normal = normalize(vWorldNormal);
     if (!gl_FrontFacing) {
       normal = -normal;
     }
 
     float fresnel = fresnelTerm(normal, vViewDirection, uFresnelPower);
+    float crispRim = fresnelTerm(normal, vViewDirection, 3.6);
 
     // Three-point aerospace studio lighting in linear space
     vec3 keyDir = normalize(vec3(0.45, 0.84, 0.36));
     vec3 fillDir = normalize(vec3(-0.72, 0.28, 0.62));
     vec3 rimDir = normalize(vec3(-0.45, 0.35, -0.82));
+    vec3 underDir = normalize(vec3(0.0, -1.0, 0.08));
 
     float keyLight = clamp(dot(normal, keyDir), 0.0, 1.0);
     float fillLight = clamp(dot(normal, fillDir), 0.0, 1.0);
     float rimLight = clamp(dot(normal, rimDir), 0.0, 1.0);
+    float projectorBounce = clamp(dot(normal, underDir), 0.0, 1.0);
 
     vec3 halfVec = normalize(keyDir + normalize(vViewDirection));
-    float spec = pow(max(dot(normal, halfVec), 0.0), 48.0);
-    float broadSpec = pow(max(dot(normal, halfVec), 0.0), 10.0);
+    float spec = pow(max(dot(normal, halfVec), 0.0), 56.0);
+    float broadSpec = pow(max(dot(normal, halfVec), 0.0), 11.0);
 
-    // Bead-blasted anodized titanium core with crisp ice-silver edge definition
+    // Subtle spanwise brushed-titanium micro-grain
+    float brushed = 0.92 + 0.08 * sin(vLocalPosition.z * 92.0 + vLocalPosition.x * 16.0);
+
+    // Bead-blasted dark anodized titanium outer shell with translucent X-ray core
     vec3 shadowMetal = uBaseColor * 0.55;
-    vec3 litMetal = mix(uBaseColor * 1.45, vec3(0.11, 0.16, 0.24), keyLight);
-    vec3 color = mix(shadowMetal, litMetal, 0.28 + keyLight * 0.72);
-    color += vec3(0.055, 0.085, 0.135) * fillLight * 0.65;
-    color += vec3(0.24, 0.32, 0.44) * broadSpec * 0.24;
-    color += vec3(0.75, 0.84, 0.96) * spec * 0.52;
+    vec3 litMetal = mix(uBaseColor * 1.25, vec3(0.08, 0.14, 0.22), keyLight) * brushed;
+    vec3 color = mix(shadowMetal, litMetal, 0.30 + keyLight * 0.70);
+    color += vec3(0.035, 0.065, 0.11) * fillLight * 0.55;
+    // Soft upward optical bounce from the 3D Holo-Projector emitter below
+    color += vec3(0.06, 0.22, 0.36) * projectorBounce * 0.28;
+    color += vec3(0.16, 0.24, 0.34) * broadSpec * 0.18;
+    color += vec3(0.58, 0.72, 0.88) * spec * 0.34;
 
-    // Sharp aerospace holographic Fresnel silhouette rim
-    vec3 rimTint = mix(vec3(0.24, 0.36, 0.52), uEdgeColor, pow(fresnel, 1.4));
-    color += rimTint * fresnel * 0.88;
-    color += vec3(0.32, 0.44, 0.62) * pow(max(rimLight, 1e-5), 2.8) * 0.26;
+    // Subtle procedural CAD micro-hex lattice etched into the titanium shell
+    float hexTop = hexLattice(vLocalPosition.xz * 11.5);
+    float hexSide = hexLattice(vLocalPosition.xy * 11.5);
+    float hexPattern = mix(hexSide, hexTop, abs(normal.y));
+    float hexVisibility = (0.04 + fresnel * 0.11 + laserWeaveGlow * 0.45);
+    color += vec3(0.20, 0.56, 0.82) * hexPattern * hexVisibility;
 
-    // Subtle CAD topographic iso-contour lines
+    // Dual-tone aerospace holographic Fresnel rim dispersion (aero-cyan inner -> ice-silver outer)
+    vec3 cyanRim = vec3(0.18, 0.58, 0.88);
+    vec3 silverRim = vec3(0.66, 0.82, 0.98);
+    vec3 rimTint = mix(cyanRim, silverRim, crispRim);
+    color += rimTint * fresnel * 0.72;
+    color += vec3(0.22, 0.38, 0.58) * pow(max(rimLight, 1e-5), 2.8) * 0.22;
+
+    // Subtle CAD chord-station & topographic iso-contour lines
     float contourWave = abs(fract(vLocalPosition.y * 10.0 + 0.5) - 0.5);
-    float contourLine = 1.0 - smoothstep(0.0, 0.032, contourWave);
-    color += uEdgeColor * contourLine * 0.055;
+    float contourLine = 1.0 - smoothstep(0.0, 0.026, contourWave);
+    color += uEdgeColor * contourLine * 0.04;
 
-    // Calibrated tungsten horizontal laser calibration sweep
+    // Calibrated optical horizontal scanline & slow tungsten telemetry sweep
     float scan = sin((vWorldPosition.y * uScanDensity) - uTime * uScanSpeed);
-    scan = smoothstep(0.68, 1.0, scan);
-    color += uEdgeColor * scan * 0.035;
+    scan = smoothstep(0.75, 1.0, scan);
+    color += vec3(0.32, 0.62, 0.86) * scan * 0.028;
 
-    float sweep = smoothstep(0.988, 1.0, sin(vWorldPosition.y * 1.6 - uTime * 0.85));
-    color += mix(uEdgeColor, vec3(0.88, 0.42, 0.08), 0.55) * sweep * 0.38;
+    float sweep = smoothstep(0.992, 1.0, sin(vWorldPosition.y * 1.75 - uTime * 0.78));
+    color += mix(cyanRim, vec3(0.92, 0.52, 0.14), 0.62) * sweep * 0.28;
 
     // Automatic Live Aerodynamic Pressure & Drag Boundary Layer Glow when Wind Tunnel is Active
+    float aeroAlphaBoost = 0.0;
     if (uWindOverlay > 0.004) {
       vec3 windDir = normalize(uWindDirection);
       float incidence = dot(normal, -windDir);
       float chordCoord = dot(vWorldPosition, windDir);
       float pressure = clamp(incidence * 0.68 + 0.44 - chordCoord * 0.14, 0.0, 1.0);
 
-      // High-drag windward compression & crimson stagnation pockets
       float compressMask = smoothstep(0.50, 0.78, pressure);
       float stagMask = smoothstep(0.72, 0.94, pressure);
-      // Accelerated laminar suction over cambered upper surfaces
       float suctionMask = smoothstep(0.14, 0.68, normal.y) * smoothstep(0.12, 0.72, 1.0 - abs(incidence));
-      // Leeward low-pressure wake separation
       float wakeMask = smoothstep(0.30, 0.82, -incidence);
 
-      // Animated shear streamlines sweeping along the titanium skin
       float flowWave = sin(chordCoord * 15.0 - uTime * (4.8 + uWindStrength * 5.2) + vLocalPosition.z * 4.2);
       float shearStreaks = smoothstep(0.60, 0.98, flowWave) * (0.45 + fresnel * 0.55);
 
       vec3 aeroTint = vec3(0.0);
-      aeroTint += vec3(0.05, 0.68, 0.52) * suctionMask * 0.72;
-      aeroTint += vec3(0.92, 0.42, 0.04) * compressMask * 0.88;
-      aeroTint += vec3(0.96, 0.10, 0.14) * stagMask * 1.25;
-      aeroTint += vec3(0.08, 0.24, 0.54) * wakeMask * 0.42;
+      aeroTint += vec3(0.04, 0.54, 0.42) * suctionMask * 0.58;
+      aeroTint += vec3(0.86, 0.38, 0.04) * compressMask * 0.74;
+      aeroTint += vec3(0.92, 0.10, 0.14) * stagMask * 1.05;
+      aeroTint += vec3(0.06, 0.20, 0.46) * wakeMask * 0.36;
 
-      vec3 streakTint = mix(vec3(0.20, 0.78, 0.98), vec3(0.98, 0.44, 0.08), compressMask);
-      aeroTint += streakTint * shearStreaks * 0.36;
+      vec3 streakTint = mix(vec3(0.16, 0.66, 0.90), vec3(0.94, 0.42, 0.08), compressMask);
+      aeroTint += streakTint * shearStreaks * 0.28;
 
       float maskWeight = clamp(
-        suctionMask * 0.42 + compressMask * 0.55 + stagMask * 0.72 + wakeMask * 0.32,
+        suctionMask * 0.38 + compressMask * 0.52 + stagMask * 0.68 + wakeMask * 0.30,
         0.0,
-        0.78
+        0.72
       );
-      color = mix(color, color * 0.42 + aeroTint, maskWeight * uWindOverlay);
-      color += aeroTint * 0.24 * uWindOverlay;
+      color = mix(color, color * 0.46 + aeroTint, maskWeight * uWindOverlay);
+      color += aeroTint * 0.18 * uWindOverlay;
+      aeroAlphaBoost = maskWeight * 0.14 * uWindOverlay;
     }
 
-    float alpha = clamp(uOpacity + fresnel * 0.18, 0.0, 0.98);
+    // Translucent dark X-Ray Titanium core (~0.34 face-on) so glowing internal NACA ribs,
+    // spars & tungsten stress joints pop with crystal clarity, rising to crisp ~0.88 Fresnel rims.
+    float coreAlpha = uOpacity * 0.36;
+    float edgeAlpha = mix(coreAlpha, 0.88, clamp(pow(fresnel, 0.92) + spec * 0.16, 0.0, 1.0));
+    float alpha = clamp(edgeAlpha + aeroAlphaBoost, 0.0, 0.94);
+
+    // Climbing laser assembly weave band illumination
+    if (uBuildActive > 0.005) {
+      vec3 laserHot = vec3(1.0, 0.93, 0.78);
+      vec3 laserTungsten = vec3(0.94, 0.54, 0.14);
+      vec3 laserCyan = vec3(0.24, 0.74, 0.98);
+      color += laserCyan * (0.24 + hexPattern * 0.90) * laserWeaveGlow;
+      color += mix(laserTungsten, laserHot, laserEdgeGlow) * laserEdgeGlow * 1.75;
+      alpha = clamp(alpha + laserEdgeGlow * 0.58 + laserWeaveGlow * 0.20, 0.0, 1.0);
+    }
+
     color = applyOverlays(color, alpha);
 
     if (uDissolve > 0.001) {
@@ -231,7 +320,6 @@ const HEATMAP_FRAGMENT = /* glsl */ `
 
     vec3 windDir = normalize(uWindDirection);
     float incidence = dot(normal, -windDir);
-    // Combine windward stagnation incidence with airfoil camber/chord pressure distribution
     float chordLead = clamp(-dot(vLocalPosition, windDir) * 0.26, -0.28, 0.32);
     float camberLift = clamp(normal.y * 0.18, -0.14, 0.14);
     float rawPressure = incidence * 0.58 + 0.5 + chordLead - camberLift;
@@ -240,7 +328,6 @@ const HEATMAP_FRAGMENT = /* glsl */ `
 
     vec3 color = pressureRamp(pressure);
 
-    // Preserve 3D surface readability with soft studio directional shading
     float keyLight = clamp(dot(normal, normalize(vec3(0.42, 0.85, 0.35))), 0.0, 1.0);
     color *= (0.76 + keyLight * 0.38);
 
@@ -281,17 +368,21 @@ export interface SurfaceUniforms {
   uWindDirection: { value: Vector3 };
   uWindStrength: { value: number };
   uWindOverlay: { value: number };
+  uFlexAmount: { value: number };
+  uFlexSpan: { value: number };
+  uBuildActive: { value: number };
+  uBuildY: { value: number };
 }
 
 function createSurfaceUniforms(): SurfaceUniforms {
   return {
     uTime: { value: 0 },
     uOpacity: { value: 0.90 },
-    uBaseColor: { value: new Color("#101724") },
-    uEdgeColor: { value: new Color("#9cb6d6") },
-    uFresnelPower: { value: 2.6 },
-    uScanDensity: { value: 24 },
-    uScanSpeed: { value: 1.25 },
+    uBaseColor: { value: new Color("#0a1220") },
+    uEdgeColor: { value: new Color("#6db8e6") },
+    uFresnelPower: { value: 2.35 },
+    uScanDensity: { value: 26 },
+    uScanSpeed: { value: 1.35 },
     uBrushRadius: { value: 0.32 },
     uBrushActive: { value: 0 },
     uBrushPoint: { value: new Vector3() },
@@ -305,48 +396,482 @@ function createSurfaceUniforms(): SurfaceUniforms {
     uWindDirection: { value: new Vector3(1, 0, 0) },
     uWindStrength: { value: 1 },
     uWindOverlay: { value: 0 },
+    uFlexAmount: { value: 0 },
+    uFlexSpan: { value: 1.35 },
+    uBuildActive: { value: 0 },
+    uBuildY: { value: 4.0 },
   };
 }
 
 export interface SurfaceMaterialBundle {
   hologram: ShaderMaterial;
   heatmap: ShaderMaterial;
+  wireframe: ShaderMaterial;
   uniforms: SurfaceUniforms;
   clippingPlane: Plane;
 }
 
+const WIREFRAME_VERTEX = /* glsl */ `
+  ${AERO_FLEX_GLSL}
+
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldPosition;
+
+  void main() {
+    vLocalPosition = position;
+    vec3 flexedPos = position;
+    flexedPos.y += aeroFlexY(position.z);
+    vec4 worldPosition = modelMatrix * vec4(flexedPos, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const WIREFRAME_FRAGMENT = /* glsl */ `
+  uniform vec3  uEdgeColor;
+  uniform float uBuildActive;
+  uniform float uBuildY;
+  uniform float uSlicerActive;
+  uniform float uSlicerHeight;
+
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldPosition;
+
+  void main() {
+    if (uBuildActive > 0.005 && vLocalPosition.y > uBuildY + 0.04) {
+      discard;
+    }
+
+    float alpha = 0.048;
+    if (uBuildActive > 0.005) {
+      float band = 1.0 - smoothstep(0.0, 0.14, abs(vLocalPosition.y - uBuildY));
+      alpha += band * 0.22 * uBuildActive;
+    }
+
+    if (uSlicerActive > 0.5 && vWorldPosition.y > uSlicerHeight) {
+      discard;
+    }
+
+    gl_FragColor = vec4(uEdgeColor, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
 /**
- * Both surface materials share one uniform object, so HUD changes apply
- * instantly regardless of which visual mode is currently bound.
+ * Surface, heatmap, and flex-aware wireframe materials share one uniform object,
+ * so flex, laser assembly builds, and slicer clipping stay synchronized automatically.
  */
 export function createSurfaceMaterials(): SurfaceMaterialBundle {
   const uniforms = createSurfaceUniforms();
   const clippingPlane = new Plane(new Vector3(0, -1, 0), 0);
 
-  const shared = {
+  const hologram = new ShaderMaterial({
     uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: SURFACE_VERTEX,
+    fragmentShader: HOLOGRAM_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: FrontSide,
+    blending: NormalBlending,
+    clipping: true,
+  });
+  hologram.name = "holo-surface";
+
+  const heatmap = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: SURFACE_VERTEX,
+    fragmentShader: HEATMAP_FRAGMENT,
     transparent: true,
     depthWrite: true,
     side: DoubleSide,
     blending: NormalBlending,
     clipping: true,
-  };
-
-  const hologram = new ShaderMaterial({
-    ...shared,
-    vertexShader: SURFACE_VERTEX,
-    fragmentShader: HOLOGRAM_FRAGMENT,
-  });
-  hologram.name = "holo-surface";
-
-  const heatmap = new ShaderMaterial({
-    ...shared,
-    vertexShader: SURFACE_VERTEX,
-    fragmentShader: HEATMAP_FRAGMENT,
   });
   heatmap.name = "aero-heatmap";
 
-  return { hologram, heatmap, uniforms, clippingPlane };
+  const wireframe = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: WIREFRAME_VERTEX,
+    fragmentShader: WIREFRAME_FRAGMENT,
+    wireframe: true,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  });
+  wireframe.name = "holo-wireframe";
+
+  return { hologram, heatmap, wireframe, uniforms, clippingPlane };
+}
+
+/**
+ * Illuminated internal aerospace wing skeleton shader (NACA ribs, main spars, tungsten stress joints).
+ * Shares identical GPU wingtip flex and materializes ahead of the outer titanium skin during laser builds.
+ */
+const SKELETON_VERTEX = /* glsl */ `
+  ${AERO_FLEX_GLSL}
+
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldPosition;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+
+  void main() {
+    vLocalPosition = position;
+
+    vec3 flexedPos = position;
+    flexedPos.y += aeroFlexY(position.z);
+    vec3 flexedNormal = aeroFlexNormal(normal, position.z);
+
+    vec4 worldPosition = modelMatrix * vec4(flexedPos, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * flexedNormal);
+    vViewDirection = normalize(cameraPosition - worldPosition.xyz);
+
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const SKELETON_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform vec3  uColor;
+  uniform vec3  uGlowColor;
+  uniform float uOpacity;
+  uniform float uBuildActive;
+  uniform float uRibBuildY;
+  uniform float uSlicerActive;
+  uniform float uSlicerHeight;
+  uniform float uBandWidth;
+  uniform vec3  uBandColor;
+
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldPosition;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+
+  void main() {
+    float ignitionGlow = 0.0;
+    if (uBuildActive > 0.005) {
+      float above = vLocalPosition.y - uRibBuildY;
+      if (above > 0.03) {
+        discard;
+      }
+      ignitionGlow = (1.0 - smoothstep(0.0, 0.09, abs(above))) * uBuildActive;
+    }
+
+    if (uSlicerActive > 0.5 && vWorldPosition.y > uSlicerHeight + 0.005) {
+      discard;
+    }
+
+    vec3 normal = normalize(vWorldNormal);
+    if (!gl_FrontFacing) {
+      normal = -normal;
+    }
+
+    float ndotv = clamp(dot(normal, normalize(vViewDirection)), 0.0, 1.0);
+    float fresnel = pow(max(1.0 - ndotv, 1e-4), 1.75);
+    float keyLight = clamp(dot(normal, normalize(vec3(0.4, 0.85, 0.35))), 0.0, 1.0);
+
+    // Subtle energy current traveling outward from wing root to tips along internal frame
+    float pulseWave = 0.88 + 0.12 * sin(abs(vLocalPosition.z) * 5.2 - uTime * 2.4);
+
+    vec3 color = mix(uColor * (0.62 + keyLight * 0.48), uGlowColor, 0.28 + fresnel * 0.48);
+    color *= pulseWave;
+    color += uGlowColor * ignitionGlow * 1.35;
+
+    if (uSlicerActive > 0.5) {
+      float band = 1.0 - smoothstep(0.0, uBandWidth * 1.3, abs(vWorldPosition.y - uSlicerHeight));
+      color = mix(color, uBandColor * 1.2, band * 0.88);
+    }
+
+    float alpha = clamp(uOpacity * (0.82 + fresnel * 0.18 + ignitionGlow * 0.25), 0.0, 1.0);
+    gl_FragColor = vec4(color, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface SkeletonUniforms {
+  uTime: { value: number };
+  uColor: { value: Color };
+  uGlowColor: { value: Color };
+  uOpacity: { value: number };
+  uFlexAmount: { value: number };
+  uFlexSpan: { value: number };
+  uBuildActive: { value: number };
+  uRibBuildY: { value: number };
+  uSlicerActive: { value: number };
+  uSlicerHeight: { value: number };
+  uBandWidth: { value: number };
+  uBandColor: { value: Color };
+}
+
+export function createSkeletonMaterial(options: {
+  name: string;
+  color: string;
+  glowColor: string;
+  opacity?: number;
+  additive?: boolean;
+}): { material: ShaderMaterial; uniforms: SkeletonUniforms } {
+  const uniforms: SkeletonUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new Color(options.color) },
+    uGlowColor: { value: new Color(options.glowColor) },
+    uOpacity: { value: options.opacity ?? 0.94 },
+    uFlexAmount: { value: 0 },
+    uFlexSpan: { value: 1.35 },
+    uBuildActive: { value: 0 },
+    uRibBuildY: { value: 4.0 },
+    uSlicerActive: { value: 0 },
+    uSlicerHeight: { value: 0 },
+    uBandWidth: { value: 0.018 },
+    uBandColor: { value: new Color("#e59a3c") },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: SKELETON_VERTEX,
+    fragmentShader: SKELETON_FRAGMENT,
+    transparent: true,
+    depthWrite: !options.additive,
+    side: DoubleSide,
+    blending: options.additive ? AdditiveBlending : NormalBlending,
+  });
+  material.name = options.name;
+
+  return { material, uniforms };
+}
+
+/**
+ * Hinged control-surface shader (Drone ailerons, F1 DRS cascade flaps, Stealth UAV elevons).
+ * Applies wing-local GPU aeroelastic bending after hinge articulation so flaps never detach from flexing wingtips.
+ */
+const FLAP_VERTEX = /* glsl */ `
+  ${AERO_FLEX_GLSL}
+
+  uniform mat4 uHingeToModel;
+  uniform mat4 uGroupMatrix;
+
+  varying vec3 vFlapLocal;
+  varying vec3 vWingLocal;
+  varying vec3 vWorldPosition;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+
+  void main() {
+    vFlapLocal = position;
+
+    // Map articulated flap vertex into modelGroup-local wing coordinates
+    vec3 wingPos = (uHingeToModel * vec4(position, 1.0)).xyz;
+    vec3 wingNormal = normalize(mat3(uHingeToModel) * normal);
+    vWingLocal = wingPos;
+
+    // Apply exact same spanwise aeroelastic lift flex as outer wing & ribs
+    wingPos.y += aeroFlexY(wingPos.z);
+    wingNormal = aeroFlexNormal(wingNormal, wingPos.z);
+
+    vec4 worldPosition = uGroupMatrix * vec4(wingPos, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    vWorldNormal = normalize(mat3(uGroupMatrix) * wingNormal);
+    vViewDirection = normalize(cameraPosition - worldPosition.xyz);
+
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const FLAP_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uBuildActive;
+  uniform float uBuildY;
+  uniform float uSlicerActive;
+  uniform float uSlicerHeight;
+
+  varying vec3 vFlapLocal;
+  varying vec3 vWingLocal;
+  varying vec3 vWorldPosition;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+
+  void main() {
+    float laserEdge = 0.0;
+    if (uBuildActive > 0.005) {
+      float above = vWingLocal.y - uBuildY;
+      if (above > 0.032) {
+        discard;
+      }
+      laserEdge = (1.0 - smoothstep(0.0, 0.05, abs(above))) * uBuildActive;
+    }
+
+    if (uSlicerActive > 0.5 && vWorldPosition.y > uSlicerHeight + 0.005) {
+      discard;
+    }
+
+    vec3 normal = normalize(vWorldNormal);
+    if (!gl_FrontFacing) {
+      normal = -normal;
+    }
+
+    float ndotv = clamp(dot(normal, normalize(vViewDirection)), 0.0, 1.0);
+    float fresnel = pow(max(1.0 - ndotv, 1e-4), 1.9);
+    float keyLight = clamp(dot(normal, normalize(vec3(0.45, 0.84, 0.36))), 0.0, 1.0);
+
+    // Titanium-cyan holographic airfoil flap with calibrated tungsten hinge-line accent
+    vec3 baseMetal = mix(vec3(0.06, 0.11, 0.19), vec3(0.14, 0.26, 0.40), keyLight);
+    vec3 cyanRim = vec3(0.24, 0.72, 0.98);
+    vec3 tungsten = vec3(0.96, 0.58, 0.14);
+
+    // Highlight hinge leading-edge line (vFlapLocal.x near 0) so flap motion reads immediately
+    float hingeStripe = 1.0 - smoothstep(0.0, 0.036, abs(vFlapLocal.x));
+    float pulse = 0.86 + 0.14 * sin(uTime * 3.0);
+
+    vec3 color = baseMetal + cyanRim * fresnel * 0.78;
+    color = mix(color, tungsten * 1.2 * pulse, hingeStripe * 0.88);
+    color += vec3(1.0, 0.82, 0.48) * laserEdge * 1.45;
+
+    float alpha = clamp(uOpacity * (0.72 + fresnel * 0.24 + hingeStripe * 0.24 + laserEdge * 0.30), 0.0, 0.96);
+    gl_FragColor = vec4(color, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface FlapUniforms {
+  uTime: { value: number };
+  uOpacity: { value: number };
+  uFlexAmount: { value: number };
+  uFlexSpan: { value: number };
+  uBuildActive: { value: number };
+  uBuildY: { value: number };
+  uSlicerActive: { value: number };
+  uSlicerHeight: { value: number };
+  uHingeToModel: { value: Matrix4 };
+  uGroupMatrix: { value: Matrix4 };
+}
+
+export function createFlapMaterial(): {
+  material: ShaderMaterial;
+  uniforms: FlapUniforms;
+} {
+  const uniforms: FlapUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.92 },
+    uFlexAmount: { value: 0 },
+    uFlexSpan: { value: 1.35 },
+    uBuildActive: { value: 0 },
+    uBuildY: { value: 4.0 },
+    uSlicerActive: { value: 0 },
+    uSlicerHeight: { value: 0 },
+    uHingeToModel: { value: new Matrix4() },
+    uGroupMatrix: { value: new Matrix4() },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: FLAP_VERTEX,
+    fragmentShader: FLAP_FRAGMENT,
+    transparent: true,
+    depthWrite: true,
+    side: DoubleSide,
+    blending: NormalBlending,
+  });
+  material.name = "holo-control-flap";
+
+  return { material, uniforms };
+}
+
+/**
+ * Upward volumetric projection light cone & laser curtains rising from the 3D holo-projector base.
+ * Uses smooth view-angle Fresnel edge fading so it reads as soft optical light, never a hard cone primitive.
+ */
+const PROJECTOR_BEAM_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+
+  void main() {
+    vUv = uv;
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vViewDirection = normalize(cameraPosition - worldPosition.xyz);
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const PROJECTOR_BEAM_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uBuildActive;
+  uniform vec3  uBeamColor;
+  uniform vec3  uAccentColor;
+
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+
+  void main() {
+    // Soft Fresnel grazing fade removes hard geometric cylinder silhouette edges
+    float ndotv = abs(dot(normalize(vWorldNormal), normalize(vViewDirection)));
+    float edgeSoftness = pow(clamp(ndotv, 0.0, 1.0), 1.45);
+
+    // Bright optical launch above aperture lens, smoothly dissolving upward around wing
+    float baseLaunch = smoothstep(0.0, 0.07, vUv.y);
+    float topFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.35);
+
+    // Vertical volumetric light rays & upward interference scan ripples
+    float angle = vUv.x * 6.2831853;
+    float rays = 0.62
+      + 0.24 * sin(angle * 12.0 + uTime * 0.35)
+      + 0.14 * sin(angle * 24.0 - uTime * 0.62);
+    float upwardWave = 0.84 + 0.16 * sin(vUv.y * 22.0 - uTime * 2.6);
+    float laserCurtain = smoothstep(0.86, 1.0, sin(angle * 8.0 - uTime * 0.48)) * 0.55;
+
+    // Brighten optical beam with subtle tungsten energy during Laser Assembly Builds
+    vec3 color = mix(uBeamColor, uAccentColor, uBuildActive * 0.40 + laserCurtain * 0.22);
+    float alpha = baseLaunch * topFade * edgeSoftness * (rays * 0.22 + laserCurtain * 0.12) * upwardWave * uIntensity;
+
+    if (alpha < 0.002) {
+      discard;
+    }
+
+    gl_FragColor = vec4(color * (0.95 + uBuildActive * 0.48), clamp(alpha, 0.0, 0.56));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface ProjectorBeamUniforms {
+  uTime: { value: number };
+  uIntensity: { value: number };
+  uBuildActive: { value: number };
+  uBeamColor: { value: Color };
+  uAccentColor: { value: Color };
+}
+
+export function createProjectorBeamMaterial(options?: {
+  beamColor?: string;
+  accentColor?: string;
+}): { material: ShaderMaterial; uniforms: ProjectorBeamUniforms } {
+  const uniforms: ProjectorBeamUniforms = {
+    uTime: { value: 0 },
+    uIntensity: { value: 0.85 },
+    uBuildActive: { value: 0 },
+    uBeamColor: { value: new Color(options?.beamColor ?? "#42b0e8") },
+    uAccentColor: { value: new Color(options?.accentColor ?? "#e59a3c") },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: PROJECTOR_BEAM_VERTEX,
+    fragmentShader: PROJECTOR_BEAM_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+  });
+  material.name = "holo-projector-beam";
+
+  return { material, uniforms };
 }
 
 /**
@@ -421,29 +946,25 @@ const RIBBON_FRAGMENT = /* glsl */ `
     float pressure = clamp(vState.y, 0.0, 1.0);
     float turbulence = clamp(vState.z, 0.0, 1.0);
 
-    // Animated F1 smoke wisps streaming smoothly along the ribbon
     float phase = vUv.x * 9.5 - uTime * uFlowSpeed + vSeed * 23.0;
     float wispMain = noise2(vec2(phase * 1.4, vUv.y * 2.6 + vSeed * 11.0));
     float wispFine = noise2(vec2(phase * 3.1 + turbulence * 1.8, vUv.y * 5.2 - uTime * 1.2));
     float pulse = 0.72 + 0.28 * sin(phase * 2.6 + wispMain * 3.2);
 
-    // Silk-smooth core in laminar air, breaking into smoky filaments in turbulent wake
     float coreTightness = mix(9.2, 3.6, turbulence);
     float core = exp(-across * across * coreTightness);
     float mist = smoothstep(1.0, 0.05, across) * mix(0.42, 0.78, wispMain);
     float breakup = mix(1.0, 0.52 + wispFine * 0.68, turbulence);
 
-    // Calibrated linear-space aerospace CFD spectrum
-    vec3 laminarColor   = vec3(0.10, 0.56, 0.92); // luminous aero cyan-ice
-    vec3 suctionColor   = vec3(0.05, 0.78, 0.48); // accelerated emerald suction
-    vec3 compressColor  = vec3(0.96, 0.42, 0.03); // tungsten compression
-    vec3 turbulentColor = vec3(0.96, 0.08, 0.14); // crimson drag & wake separation
+    vec3 laminarColor   = vec3(0.10, 0.56, 0.92);
+    vec3 suctionColor   = vec3(0.05, 0.78, 0.48);
+    vec3 compressColor  = vec3(0.96, 0.42, 0.03);
+    vec3 turbulentColor = vec3(0.96, 0.08, 0.14);
 
     vec3 color = mix(laminarColor, suctionColor, smoothstep(0.18, 0.66, suction));
     color = mix(color, compressColor, smoothstep(0.28, 0.64, pressure));
     color = mix(color, turbulentColor, smoothstep(0.32, 0.70, max(turbulence, pressure * 0.88)));
 
-    // Hue-preserving luminous filament core without washing chromatic bands out to white
     vec3 coreColor = color * (1.0 + core * 0.68) + vec3(0.16, 0.22, 0.28) * core * (1.0 - turbulence * 0.7);
 
     float endFade = smoothstep(0.0, 0.08, vUv.x) * (1.0 - smoothstep(0.84, 1.0, vUv.x));
@@ -534,10 +1055,10 @@ const PARTICLE_FRAGMENT = /* glsl */ `
   varying float vAlpha;
 
   vec3 flowRamp(float t) {
-    vec3 laminar    = vec3(0.14, 0.58, 0.92); // luminous aero cyan-ice
-    vec3 suction    = vec3(0.06, 0.78, 0.50); // accelerated emerald suction
-    vec3 compress   = vec3(0.96, 0.44, 0.04); // calibrated tungsten compression
-    vec3 turbulent  = vec3(0.96, 0.10, 0.15); // crimson turbulent wake
+    vec3 laminar    = vec3(0.14, 0.58, 0.92);
+    vec3 suction    = vec3(0.06, 0.78, 0.50);
+    vec3 compress   = vec3(0.96, 0.44, 0.04);
+    vec3 turbulent  = vec3(0.96, 0.10, 0.15);
 
     vec3 color = mix(laminar, suction, smoothstep(0.20, 0.44, t));
     color = mix(color, compress, smoothstep(0.44, 0.68, t));
