@@ -146,9 +146,10 @@ export class AeroPhysics {
     const massRatio = clamp(massGrams / 1000, 0.2, 5.5);
     const inertiaFreqScale = clamp(1 / Math.sqrt(massRatio), 0.48, 1.55);
 
-    const cdExcess = clamp((input.dragCoefficient - 0.48) / 0.88, 0, 1.4);
-    const deltaBoost = clamp(dragDelta / 0.28, -0.25, 0.65);
-    const turbExcess = clamp((input.turbulenceIndex - 20) / 72, 0, 1.2);
+    // Calibrated zero-shake baseline: untouched default designs (dragDelta <= 0.005,
+    // balanced, stabilityScore >= 92) stay strictly at 0.00 g with zero buffet/toddle.
+    const dragRise = clamp((dragDelta - 0.005) / 0.34, 0, 1.5);
+    const instabilityExcess = clamp((92 - input.stabilityScore) / 72, 0, 1.35);
     const imbalanceAbs = clamp01(Math.abs(asymmetrySigned));
     const imbalanceDrive = Math.pow(imbalanceAbs, 0.9) * 1.15;
 
@@ -161,12 +162,7 @@ export class AeroPhysics {
 
     this.drivers = {
       dragLoad: Math.round(
-        clamp(
-          (cdExcess * 0.72 + Math.max(0, deltaBoost) * 0.45 + turbExcess * 0.28) *
-            100,
-          0,
-          100,
-        ),
+        clamp((dragRise * 0.78 + instabilityExcess * 0.28) * 100, 0, 100),
       ),
       sizeLoad: Math.round(clamp((areaRatio / 2.6) * 100, 8, 100)),
       imbalanceLoad: Math.round(clamp(imbalanceAbs * 140, 0, 100)),
@@ -205,18 +201,16 @@ export class AeroPhysics {
       const turbNorm = clamp01(input.turbulenceIndex / 100);
       const jitterScale = input.reducedMotion ? 0.16 : 1.0;
 
-      // Steep nonlinear severity curve: glass-calm below Cd 0.48, escalating sharply with Cd, +ΔCd, turbulence & imbalance
+      // Steep nonlinear severity curve: exact 0.0 on untouched default presets,
+      // escalating rapidly as sculpted drag (+ΔCd), instability, and asymmetry grow.
       const rawSeverity = clamp(
-        cdExcess * 0.54 +
-          turbExcess * 0.32 +
-          Math.max(0, deltaBoost) * 0.38 +
-          imbalanceDrive * 0.48 -
-          Math.max(0, -deltaBoost) * 0.22,
+        dragRise * 0.62 + instabilityExcess * 0.42 + imbalanceDrive * 0.48,
         0,
         1.55,
       );
-      const speedDrive = 0.22 + Math.pow(speedNorm, 1.25) * 1.18;
-      const shakeIntensity = Math.pow(rawSeverity, 1.85) * speedDrive;
+      const speedDrive = 0.24 + Math.pow(speedNorm, 1.25) * 1.18;
+      const shakeIntensity =
+        rawSeverity > 1e-4 ? Math.pow(rawSeverity, 1.75) * speedDrive : 0;
 
       // 1) Mean downstream drag pushback scaled by physical frontal area & drag force
       const steadyPushback = clamp(
@@ -292,7 +286,7 @@ export class AeroPhysics {
         waveB * 0.34 +
         waveC * (0.22 + flutterBoost * 0.48);
 
-      // Zero artificial floor: low-drag calm designs stay practically motionless
+      // Exact zero on baseline perfect designs: only non-zero when drag/instability/asymmetry rises
       const areaAmpScale = clamp(Math.pow(areaRatio, 0.22), 0.78, 1.38);
       const posBuffetAmp =
         shakeIntensity *
@@ -344,22 +338,33 @@ export class AeroPhysics {
       );
 
       // Normalized signed seismograph signal (-1..1) and physical RMS G-load
-      const signalAmp = clamp01(Math.pow(shakeIntensity, 0.72) * 1.95);
+      const signalAmp =
+        shakeIntensity > 0
+          ? clamp01(Math.pow(shakeIntensity, 0.72) * 1.95)
+          : 0;
       const combinedWave =
         imbalanceAbs > 0.05
           ? harmonicMix * 0.7 + toddleWave * 0.25 * asymSign
           : harmonicMix;
-      this.latestShakeSignal = clamp(combinedWave * signalAmp, -1, 1);
+      this.latestShakeSignal =
+        signalAmp > 0 ? clamp(combinedWave * signalAmp, -1, 1) : 0;
 
       const targetG =
-        shakeIntensity *
-        (4.85 + speedNorm * 1.85 + flutterBoost * 1.65) *
-        activeFactor;
-      this.vibrationG = damp(this.vibrationG, targetG, 0.018, dt);
+        shakeIntensity > 0
+          ? shakeIntensity *
+            (4.85 + speedNorm * 1.85 + flutterBoost * 1.65) *
+            activeFactor
+          : 0;
+      const gLambda = targetG === 0 ? 0.0005 : 0.018;
+      this.vibrationG =
+        targetG === 0 && this.vibrationG < 0.005
+          ? 0
+          : damp(this.vibrationG, targetG, gLambda, dt);
 
       this.flutterWarning =
         input.enabled &&
         !this.autoSteadyActive &&
+        rawSeverity > 0.05 &&
         (input.stabilityScore < 48 ||
           this.vibrationG >= 1.2 ||
           this.drivers.imbalanceLoad >= 42);

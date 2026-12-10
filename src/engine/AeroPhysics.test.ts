@@ -57,7 +57,8 @@ test("Blunt unstable geometry pushes further back and shakes harder than sleek a
       liftToDragRatio: 3.9,
       dragForceNewtons: 11.8,
       turbulenceIndex: 18,
-      stabilityScore: 86,
+      stabilityScore: 98,
+      dragDelta: 0,
     });
 
     bluntPhysics.update({
@@ -73,6 +74,7 @@ test("Blunt unstable geometry pushes further back and shakes harder than sleek a
       dragForceNewtons: 24.8,
       turbulenceIndex: 68,
       stabilityScore: 36,
+      dragDelta: 0.34,
     });
 
     if (i > 40) {
@@ -96,9 +98,10 @@ test("Blunt unstable geometry pushes further back and shakes harder than sleek a
     bluntSnap.dragDisplacementMm > sleekSnap.dragDisplacementMm * 1.8,
     `expected blunt displacement (${bluntSnap.dragDisplacementMm.toFixed(1)}mm) > 1.8x sleek (${sleekSnap.dragDisplacementMm.toFixed(1)}mm)`,
   );
+  assert.equal(sleekSnap.vibrationG, 0);
   assert.ok(
-    bluntSnap.vibrationG > sleekSnap.vibrationG * 3,
-    `expected blunt G-load (${bluntSnap.vibrationG.toFixed(2)}g) > 3x sleek (${sleekSnap.vibrationG.toFixed(2)}g)`,
+    bluntSnap.vibrationG > 1.2,
+    `expected sculpted high-drag G-load (${bluntSnap.vibrationG.toFixed(2)}g) > 1.2g`,
   );
   assert.ok(bluntMaxAbsWave > sleekMaxAbsWave * 2);
   assert.equal(sleekSnap.flutterWarning, false);
@@ -181,53 +184,76 @@ test("Auto-Steady lock smoothly stabilizes a shaking model during sculpting and 
   assert.equal(physics.getSnapshot().autoSteadyActive, false);
 });
 
-test("AeroMetrics stabilityScore ranks Drone Wing significantly higher than Clay Sphere", () => {
+test("All 5 untouched default preset designs have strictly zero shake and Rock Solid stability", () => {
   const wind = AeroMetrics.windVector(3, new Vector3());
-  const metrics = new AeroMetrics();
 
-  const dronePreset = PRESETS.find((p) => p.id === "drone-wing")!;
-  const spherePreset = PRESETS.find((p) => p.id === "clay-sphere")!;
+  for (const preset of PRESETS) {
+    const metrics = new AeroMetrics();
+    const physics = new AeroPhysics();
+    const geometry = createPresetGeometry(preset.id);
 
-  const droneGeo = createPresetGeometry("drone-wing");
-  const sphereGeo = createPresetGeometry("clay-sphere");
+    const mSnap = metrics.compute({
+      geometry,
+      windDirection: wind,
+      realWidthMm: preset.realWidthMm,
+      speedKmh: 220,
+      angleOfAttackDeg: 3,
+    });
+    geometry.dispose();
 
-  const droneSnap = metrics.compute({
-    geometry: droneGeo,
-    windDirection: wind,
-    realWidthMm: dronePreset.realWidthMm,
-    speedKmh: 120,
-    angleOfAttackDeg: 3,
-  });
+    assert.equal(
+      mSnap.stabilityGrade,
+      "Rock Solid",
+      `${preset.id} default should be Rock Solid, got ${mSnap.stabilityGrade} (${mSnap.stabilityScore})`,
+    );
+    assert.ok(
+      mSnap.stabilityScore >= 95,
+      `${preset.id} default stabilityScore should be >= 95, got ${mSnap.stabilityScore}`,
+    );
+    assert.equal(mSnap.dragDelta, 0);
+    assert.equal(mSnap.balanceScore, 100);
 
-  const sphereSnap = metrics.compute({
-    geometry: sphereGeo,
-    windDirection: wind,
-    realWidthMm: spherePreset.realWidthMm,
-    speedKmh: 120,
-    angleOfAttackDeg: 3,
-  });
+    for (let i = 0; i < 120; i += 1) {
+      physics.update({
+        deltaSeconds: 1 / 60,
+        timeSeconds: i / 60,
+        enabled: true,
+        sculpting: false,
+        speedKmh: 220,
+        angleOfAttackDeg: 3,
+        windDirection: wind,
+        dragCoefficient: mSnap.dragCoefficient,
+        liftToDragRatio: mSnap.liftToDragRatio,
+        dragForceNewtons: mSnap.dragForceNewtons,
+        turbulenceIndex: mSnap.turbulenceIndex,
+        stabilityScore: mSnap.stabilityScore,
+        frontalAreaCm2: mSnap.frontalAreaCm2,
+        massGrams: mSnap.massGrams,
+        asymmetrySigned: mSnap.asymmetrySigned,
+        balanceScore: mSnap.balanceScore,
+        dragDelta: mSnap.dragDelta,
+      });
+    }
 
-  const sphereHighSpeed = metrics.compute({
-    geometry: sphereGeo,
-    windDirection: wind,
-    realWidthMm: spherePreset.realWidthMm,
-    speedKmh: 260,
-    angleOfAttackDeg: 12,
-  });
+    const dSnap = physics.getSnapshot();
+    const peakWave = Math.max(...dSnap.shakeHistory.map((v) => Math.abs(v)));
 
-  droneGeo.dispose();
-  sphereGeo.dispose();
+    assert.equal(
+      dSnap.vibrationG,
+      0,
+      `${preset.id} default must have strictly 0.00g shake, got ${dSnap.vibrationG}`,
+    );
+    assert.equal(
+      peakWave,
+      0,
+      `${preset.id} default must have flat zero seismograph, got peak ${peakWave}`,
+    );
+    assert.equal(dSnap.drivers.dragLoad, 0, `${preset.id} default dragLoad must be 0%`);
+    assert.equal(dSnap.drivers.imbalanceLoad, 0);
+    assert.equal(dSnap.drivers.leanDirection, "Balanced");
+    assert.equal(dSnap.flutterWarning, false);
+  }
 
-  assert.ok(droneSnap.stabilityScore >= 80, `expected Drone Wing >= 80, got ${droneSnap.stabilityScore}`);
-  assert.equal(droneSnap.stabilityGrade, "Rock Solid");
-  assert.ok(
-    droneSnap.stabilityScore > sphereSnap.stabilityScore + 30,
-    `expected Drone Wing (${droneSnap.stabilityScore}) > Clay Sphere (${sphereSnap.stabilityScore}) + 30`,
-  );
-  assert.ok(
-    sphereHighSpeed.stabilityScore < sphereSnap.stabilityScore,
-    "higher speed + AoA should reduce stability score",
-  );
   assert.equal(classifyStabilityGrade(90), "Rock Solid");
   assert.equal(classifyStabilityGrade(70), "Steady");
   assert.equal(classifyStabilityGrade(52), "Minor Buffet");

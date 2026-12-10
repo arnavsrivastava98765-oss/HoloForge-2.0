@@ -65,6 +65,7 @@ export class AeroMetrics {
 
   private last: AeroMetricsSnapshot | null = null;
   private baselineCd: number | null = null;
+  private baselineGeomTurb: number | null = null;
 
   public get sparkline(): readonly number[] {
     return this.history;
@@ -78,6 +79,7 @@ export class AeroMetrics {
     this.history.length = 0;
     this.last = null;
     this.baselineCd = null;
+    this.baselineGeomTurb = null;
   }
 
   /**
@@ -256,12 +258,18 @@ export class AeroMetrics {
     const aoaStall = clamp((Math.abs(angleOfAttackDeg) - 5) / 15, 0, 1);
     const speedNorm = clamp((speedKmh - 20) / 280, 0, 1);
 
+    const geomTurbulence =
+      cdFactor * 0.42 + separationRatio * 1.45 + bluffRatio * 1.15;
+    if (this.baselineGeomTurb === null) {
+      this.baselineGeomTurb = geomTurbulence;
+    }
+    const geomTurbDelta = Math.max(
+      0,
+      (geomTurbulence - this.baselineGeomTurb) * 100,
+    );
+
     const rawTurbulence =
-      cdFactor * 0.42 +
-      separationRatio * 1.45 +
-      bluffRatio * 1.15 +
-      aoaStall * 0.22 +
-      speedNorm * 0.12;
+      geomTurbulence + aoaStall * 0.22 + speedNorm * 0.12;
 
     const turbulenceIndex = Math.round(clamp(rawTurbulence * 100, 6, 98));
     const flowRegime = classifyFlowRegime(turbulenceIndex);
@@ -273,25 +281,23 @@ export class AeroMetrics {
     const dragForceNewtons =
       0.5 * AIR_DENSITY_KG_M3 * velocityMs * velocityMs * dragCoefficient * frontalAreaM2;
 
-    // Aerodynamic stability score (0-100): combines wake separation, drag load, drag-graph trend,
-    // physical asymmetry imbalance, AoA stall, and L/D efficiency.
-    const turbulencePenalty = turbulenceIndex * 0.54;
-    const dragPenalty = clamp((dragCoefficient - 0.44) / 0.95, 0, 1.15) * 20;
-    const dragDeltaPenalty = clamp(dragDelta / 0.32, -0.25, 1) * 12;
-    const forceLoadPenalty = clamp(dragForceNewtons / 68, 0, 1) * 16;
-    const imbalancePenalty = clamp(Math.abs(asymmetrySigned) * 44, 0, 26);
-    const aoaPenalty = clamp((Math.abs(angleOfAttackDeg) - 6) / 14, 0, 1) * 12;
-    const liftBonus = clamp(liftToDragRatio / 10, 0, 1) * 7;
+    // Aerodynamic stability score (0-100): calibrated so every untouched default preset
+    // starts as a rock-solid perfect baseline (98%) and degrades smoothly as sculpting
+    // raises drag (+ΔCd), wake turbulence, lateral imbalance, or extreme AoA stall.
+    const dragRise = clamp((dragDelta - 0.005) / 0.36, 0, 1.5);
+    const turbRise = clamp((geomTurbDelta - 1.5) / 28, 0, 1.4);
+    const imbalancePenalty = clamp(Math.abs(asymmetrySigned) * 58, 0, 38);
+    const aoaPenalty = clamp((Math.abs(angleOfAttackDeg) - 10) / 10, 0, 1) * 16;
+    const streamlineBonus =
+      dragDelta < -0.005 ? clamp(-dragDelta / 0.12, 0, 1) * 2 : 0;
     const stabilityScore = Math.round(
       clamp(
-        100 -
-          turbulencePenalty -
-          dragPenalty -
-          dragDeltaPenalty -
-          forceLoadPenalty -
+        98 -
+          dragRise * 44 -
+          turbRise * 24 -
           imbalancePenalty -
           aoaPenalty +
-          liftBonus,
+          streamlineBonus,
         6,
         99,
       ),

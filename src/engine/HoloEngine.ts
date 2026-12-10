@@ -1319,6 +1319,7 @@ export class HoloEngine {
 
   public reset(): void {
     this.sculpt.resetToBase();
+    this.aeroPhysics.softenImpulse();
     this.afterGeometryChanged();
   }
 
