@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  BackSide,
   Color,
   DoubleSide,
   FrontSide,
@@ -82,7 +83,7 @@ const SURFACE_COMMON = /* glsl */ `
     return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
   }
 
-  // Crisp procedural CAD micro-hex lattice for brushed titanium holographic skin
+  // Crisp procedural CAD micro-hex lattice for brushed optical holographic skin
   float hexLattice(vec2 p) {
     p *= vec2(1.0, 1.1547);
     vec2 h = vec2(1.0, 1.73205);
@@ -91,6 +92,79 @@ const SURFACE_COMMON = /* glsl */ `
     vec2 gv = dot(a, a) < dot(b, b) ? a : b;
     float edgeDist = 0.5 - max(abs(gv.x), dot(abs(gv), normalize(h)));
     return 1.0 - smoothstep(0.0, 0.055, edgeDist);
+  }
+
+  // Smooth 3D value noise for frosted acid-etched optical glass micro-grain
+  float valueNoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, u.x);
+    float nx10 = mix(n010, n110, u.x);
+    float nx01 = mix(n001, n101, u.x);
+    float nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+  }
+
+  // Analytical HDR studio photography softbox reflection dome with crisp negative fill
+  vec3 sampleStudioSoftboxes(vec3 R, float gloss) {
+    vec3 r = normalize(R);
+    vec3 env = vec3(0.006, 0.006, 0.008);
+
+    float sharpness = clamp(gloss / 16.0, 0.0, 1.0);
+
+    // 1. Sleek overhead architectural linear strip softbox (tight cross-axis for luxury negative fill)
+    float stripCross = exp(-pow((r.z - 0.16) * mix(3.4, 7.6, sharpness), 2.0));
+    float stripLength = exp(-pow((r.x - 0.08) * mix(1.15, 2.05, sharpness), 2.0));
+    float stripMask = stripCross * stripLength * smoothstep(0.32, 0.78, r.y);
+    env += vec3(1.0, 0.96, 0.89) * stripMask * mix(0.68, 1.18, sharpness);
+
+    // 2. Thin secondary studio key rim bar offset at grazing camber angle
+    float barCross = exp(-pow((r.y - 0.56) * mix(4.6, 9.5, sharpness), 2.0));
+    float barSpan = exp(-pow((r.x + 0.42) * mix(1.8, 3.2, sharpness), 2.0)) * smoothstep(-0.1, 0.55, r.z);
+    env += vec3(0.98, 0.88, 0.72) * barCross * barSpan * mix(0.32, 0.62, sharpness);
+
+    // 3. Cool-silver side cyclorama fill panel (authentic studio warm/cool split)
+    vec3 coolDir = normalize(vec3(-0.90, 0.24, 0.36));
+    float coolLobe = pow(max(dot(r, coolDir), 0.0), mix(4.0, 18.0, sharpness));
+    env += vec3(0.72, 0.84, 0.98) * coolLobe * mix(0.28, 0.44, sharpness);
+
+    // 4. Twin grazing champagne-gold rim softbox strips
+    vec3 rimDirA = normalize(vec3(-0.22, 0.22, -0.95));
+    float rimLobeA = pow(max(dot(r, rimDirA), 0.0), mix(5.0, 26.0, sharpness));
+    env += vec3(0.98, 0.76, 0.44) * rimLobeA * mix(0.46, 0.76, sharpness);
+
+    vec3 rimDirB = normalize(vec3(0.92, 0.20, -0.34));
+    float rimLobeB = pow(max(dot(r, rimDirB), 0.0), mix(5.0, 22.0, sharpness));
+    env += vec3(0.94, 0.70, 0.40) * rimLobeB * mix(0.32, 0.52, sharpness);
+
+    // 5. Focused upward warm golden bounce from the obsidian emitter aperture below
+    float underBounce = pow(max(-r.y, 0.0), mix(2.6, 8.5, sharpness));
+    env += vec3(0.96, 0.74, 0.42) * underBounce * 0.34;
+
+    return env;
+  }
+
+  // Belcour-Barla inspired thin-film optical interference (refined Leica/Zeiss champagne-copper-pearl sheen)
+  vec3 thinFilmIridescence(float ndotv, float thicknessNm) {
+    float nFilm = 1.38;
+    float sinTheta2 = max(0.0, 1.0 - ndotv * ndotv);
+    float cosThetaT = sqrt(max(1.0 - sinTheta2 / (nFilm * nFilm), 0.02));
+    float opd = 2.0 * nFilm * thicknessNm * cosThetaT;
+    // Spectral phase interference tuned to luxury warm-bronze -> rose-copper -> subtle pearl-lavender
+    vec3 phase = opd * vec3(0.0155, 0.0188, 0.0226) + vec3(0.35, 1.05, 1.95);
+    vec3 spectral = 0.5 + 0.5 * cos(phase);
+    vec3 bronzeAnchor = vec3(0.92, 0.73, 0.44);
+    vec3 pearlAccent = mix(vec3(0.97, 0.62, 0.38), vec3(0.82, 0.76, 0.96), spectral.b);
+    return mix(bronzeAnchor, mix(spectral, pearlAccent, 0.64), 0.72);
   }
 `;
 
@@ -152,27 +226,30 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     float laserEdgeGlow = 0.0;
     float laserWeaveGlow = 0.0;
     if (uBuildActive > 0.005) {
-      float cellJitter = (hash13(floor(vLocalPosition * 26.0)) - 0.5) * 0.032;
+      float cellJitter = (hash13(floor(vLocalPosition * 28.0)) - 0.5) * 0.032;
       float aboveScan = (vLocalPosition.y + cellJitter) - uBuildY;
       if (aboveScan > 0.032) {
         discard;
       }
       laserEdgeGlow = (1.0 - smoothstep(0.0, 0.044, abs(aboveScan))) * uBuildActive;
-      laserWeaveGlow = (1.0 - smoothstep(0.0, 0.22, max(0.0, -aboveScan))) * uBuildActive;
+      laserWeaveGlow = (1.0 - smoothstep(0.0, 0.24, max(0.0, -aboveScan))) * uBuildActive;
     }
 
     vec3 normal = normalize(vWorldNormal);
     if (!gl_FrontFacing) {
       normal = -normal;
     }
+    vec3 viewDir = normalize(vViewDirection);
 
-    float fresnel = fresnelTerm(normal, vViewDirection, uFresnelPower);
-    float crispRim = fresnelTerm(normal, vViewDirection, 3.6);
+    float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
+    float fresnelSoft = pow(max(1.0 - ndotv, 1e-4), 2.15);
+    float fresnel = pow(max(1.0 - ndotv, 1e-4), max(uFresnelPower, 2.75));
+    float razorRim = pow(max(1.0 - ndotv, 1e-4), 5.2);
 
-    // Three-point aerospace studio lighting in linear space
+    // Three-point aerospace studio lighting + upward holo-projector emitter bounce
     vec3 keyDir = normalize(vec3(0.45, 0.84, 0.36));
     vec3 fillDir = normalize(vec3(-0.72, 0.28, 0.62));
-    vec3 rimDir = normalize(vec3(-0.45, 0.35, -0.82));
+    vec3 rimDir = normalize(vec3(-0.45, 0.38, -0.82));
     vec3 underDir = normalize(vec3(0.0, -1.0, 0.08));
 
     float keyLight = clamp(dot(normal, keyDir), 0.0, 1.0);
@@ -180,49 +257,94 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     float rimLight = clamp(dot(normal, rimDir), 0.0, 1.0);
     float projectorBounce = clamp(dot(normal, underDir), 0.0, 1.0);
 
-    vec3 halfVec = normalize(keyDir + normalize(vViewDirection));
-    float spec = pow(max(dot(normal, halfVec), 0.0), 56.0);
-    float broadSpec = pow(max(dot(normal, halfVec), 0.0), 11.0);
+    vec3 halfVec = normalize(keyDir + viewDir);
+    float specSharp = pow(max(dot(normal, halfVec), 0.0), 96.0);
+    float specSheen = pow(max(dot(normal, halfVec), 0.0), 18.0);
 
-    // Subtle spanwise brushed-titanium micro-grain
-    float brushed = 0.92 + 0.08 * sin(vLocalPosition.z * 92.0 + vLocalPosition.x * 16.0);
+    // Subtle triplanar micro-frosted optical glass grain + brushed contour sheen
+    float frostA = valueNoise3(vLocalPosition * 26.0);
+    float frostB = valueNoise3(vLocalPosition * 58.0 + vec3(4.1, 1.7, 8.3));
+    float frostGrain = frostA * 0.62 + frostB * 0.38;
+    float brushed = 0.94 + 0.06 * sin(vLocalPosition.z * 115.0 + vLocalPosition.x * 18.0);
 
-    // Bead-blasted dark anodized titanium outer shell with translucent X-ray core
-    vec3 shadowMetal = uBaseColor * 0.55;
-    vec3 litMetal = mix(uBaseColor * 1.25, vec3(0.08, 0.14, 0.22), keyLight) * brushed;
-    vec3 color = mix(shadowMetal, litMetal, 0.30 + keyLight * 0.70);
-    color += vec3(0.035, 0.065, 0.11) * fillLight * 0.55;
-    // Soft upward optical bounce from the 3D Holo-Projector emitter below
-    color += vec3(0.06, 0.22, 0.36) * projectorBounce * 0.28;
-    color += vec3(0.16, 0.24, 0.34) * broadSpec * 0.18;
-    color += vec3(0.58, 0.72, 0.88) * spec * 0.34;
+    // Subtly perturb reflection normal for realistic acid-etched frosted glass diffusion
+    vec3 frostOffset = vec3(
+      (frostA - 0.5) * 0.085,
+      (frostB - 0.5) * 0.075,
+      ((frostA - frostB) * 0.5) * 0.085
+    );
+    vec3 frostedNormal = normalize(normal + frostOffset);
+    vec3 reflFrosted = reflect(-viewDir, frostedNormal);
+    vec3 reflClearcoat = reflect(-viewDir, normal);
 
-    // Subtle procedural CAD micro-hex lattice etched into the titanium shell
-    float hexTop = hexLattice(vLocalPosition.xz * 11.5);
-    float hexSide = hexLattice(vLocalPosition.xy * 11.5);
+    // Wrap-around HDR studio softbox reflections (frosted glass body + glossy optical clearcoat)
+    vec3 studioDiffuseRefl = sampleStudioSoftboxes(reflFrosted, 2.8);
+    vec3 studioClearcoat = sampleStudioSoftboxes(reflClearcoat, 15.0);
+
+    // Belcour-Barla thin-film optical shimmer modulated across airfoil curvature
+    float filmThickness = 375.0 + 75.0 * frostA + 42.0 * sin(vLocalPosition.z * 2.4 + vLocalPosition.x * 1.9);
+    vec3 thinFilm = thinFilmIridescence(ndotv, filmThickness);
+
+    // Half-transparent frosted smoked-obsidian & satin bronze optical glass body (rich studio contrast)
+    vec3 deepCore = vec3(0.032, 0.024, 0.018);
+    vec3 litCore = vec3(0.165, 0.114, 0.068) * brushed;
+    vec3 color = mix(deepCore, litCore, 0.18 + keyLight * 0.62);
+    color += vec3(0.075, 0.088, 0.105) * fillLight * 0.24;
+    // Frosted studio softbox wrap reflection tinted by warm smoked bronze optical absorption
+    color += studioDiffuseRefl * mix(vec3(0.38, 0.28, 0.17), vec3(0.82, 0.70, 0.54), fresnelSoft) * (0.28 + fresnelSoft * 0.40);
+    // Crisp optical clearcoat softbox ribbons gliding across curved airfoil camber
+    color += studioClearcoat * (0.20 + fresnel * 0.52 + specSheen * 0.24);
+    // Upward warm champagne aperture bounce from the obsidian projector disc below
+    color += vec3(0.30, 0.21, 0.11) * projectorBounce * 0.22;
+    // Pinpoint studio key specular highlight along camber crest
+    color += vec3(1.0, 0.95, 0.85) * specSharp * 0.72;
+
+    // Ultra-subtle frosted micro-hex etch visible only along grazing curves & active laser build
+    float hexTop = hexLattice(vLocalPosition.xz * 14.0);
+    float hexSide = hexLattice(vLocalPosition.xy * 14.0);
     float hexPattern = mix(hexSide, hexTop, abs(normal.y));
-    float hexVisibility = (0.04 + fresnel * 0.11 + laserWeaveGlow * 0.45);
-    color += vec3(0.20, 0.56, 0.82) * hexPattern * hexVisibility;
+    float hexVisibility = 0.006 + fresnelSoft * 0.036 + laserWeaveGlow * 0.34;
+    color += vec3(0.86, 0.68, 0.38) * hexPattern * hexVisibility;
 
-    // Dual-tone aerospace holographic Fresnel rim dispersion (aero-cyan inner -> ice-silver outer)
-    vec3 cyanRim = vec3(0.18, 0.58, 0.88);
-    vec3 silverRim = vec3(0.66, 0.82, 0.98);
-    vec3 rimTint = mix(cyanRim, silverRim, crispRim);
-    color += rimTint * fresnel * 0.72;
-    color += vec3(0.22, 0.38, 0.58) * pow(max(rimLight, 1e-5), 2.8) * 0.22;
+    // Quiet architectural CAD chord-station & spanwise hairline divisions
+    float spanGrid = 1.0 - smoothstep(0.0, 0.011, abs(fract(vLocalPosition.z * 5.0 + 0.5) - 0.5));
+    float chordGrid = 1.0 - smoothstep(0.0, 0.011, abs(fract(vLocalPosition.x * 5.0 + 0.5) - 0.5));
+    float cadGrid = max(spanGrid, chordGrid);
+    color += vec3(0.88, 0.70, 0.42) * cadGrid * (0.014 + fresnelSoft * 0.044);
 
-    // Subtle CAD chord-station & topographic iso-contour lines
-    float contourWave = abs(fract(vLocalPosition.y * 10.0 + 0.5) - 0.5);
-    float contourLine = 1.0 - smoothstep(0.0, 0.026, contourWave);
-    color += uEdgeColor * contourLine * 0.04;
+    // Liquid champagne-gold Fresnel silhouette fused with Belcour-Barla thin-film optical shimmer
+    vec3 smokedBronze = vec3(0.54, 0.36, 0.17);
+    vec3 champagneGold = vec3(0.95, 0.77, 0.46);
+    vec3 paleChampagne = vec3(1.0, 0.95, 0.84);
+    vec3 copperGlint = vec3(0.96, 0.54, 0.26);
 
-    // Calibrated optical horizontal scanline & slow tungsten telemetry sweep
-    float scan = sin((vWorldPosition.y * uScanDensity) - uTime * uScanSpeed);
-    scan = smoothstep(0.75, 1.0, scan);
-    color += vec3(0.32, 0.62, 0.86) * scan * 0.028;
+    vec3 rimColor = mix(smokedBronze, champagneGold, fresnel);
+    rimColor = mix(rimColor, thinFilm, 0.38 + fresnelSoft * 0.34);
+    rimColor = mix(rimColor, paleChampagne, razorRim * 0.68);
+    float prismEdge = razorRim * smoothstep(0.32, 0.96, keyLight + rimLight * 0.55);
+    color += rimColor * (fresnelSoft * 0.22 + fresnel * 0.62 + razorRim * 0.64);
 
-    float sweep = smoothstep(0.992, 1.0, sin(vWorldPosition.y * 1.75 - uTime * 0.78));
-    color += mix(cyanRim, vec3(0.92, 0.52, 0.14), 0.62) * sweep * 0.28;
+    // Whisper-thin IOR chromatic edge dispersion along the sharpest silhouette rim
+    vec3 edgeDispersion = vec3(
+      pow(max(1.0 - ndotv, 1e-4), 4.5) * 0.20,
+      pow(max(1.0 - ndotv, 1e-4), 5.3) * 0.14,
+      pow(max(1.0 - ndotv, 1e-4), 6.2) * 0.18
+    );
+    color += edgeDispersion * (0.58 + keyLight * 0.65);
+    color += mix(copperGlint, thinFilm, 0.55) * prismEdge * 0.34;
+    color += vec3(0.72, 0.56, 0.36) * pow(max(rimLight, 1e-4), 3.0) * 0.24;
+
+    // Minimalist micro-scan sheen + gentle root-to-tip warm champagne telemetry shimmer
+    float fineScan = sin((vWorldPosition.y * uScanDensity * 1.45) - uTime * uScanSpeed * 1.1);
+    fineScan = smoothstep(0.88, 1.0, fineScan);
+    color += vec3(0.90, 0.72, 0.44) * fineScan * (0.012 + fresnel * 0.022);
+
+    float spanPulsePos = fract(uTime * 0.22) * 1.85;
+    float spanPulse = exp(-pow((abs(vLocalPosition.z) - spanPulsePos) * 9.5, 2.0));
+    color += mix(champagneGold, thinFilm, 0.38) * spanPulse * (0.08 + fresnelSoft * 0.16);
+
+    float verticalSweep = smoothstep(0.993, 1.0, sin(vWorldPosition.y * 2.1 - uTime * 0.78));
+    color += mix(champagneGold, copperGlint, 0.45) * verticalSweep * 0.22;
 
     // Automatic Live Aerodynamic Pressure & Drag Boundary Layer Glow when Wind Tunnel is Active
     float aeroAlphaBoost = 0.0;
@@ -241,38 +363,37 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
       float shearStreaks = smoothstep(0.60, 0.98, flowWave) * (0.45 + fresnel * 0.55);
 
       vec3 aeroTint = vec3(0.0);
-      aeroTint += vec3(0.04, 0.54, 0.42) * suctionMask * 0.58;
-      aeroTint += vec3(0.86, 0.38, 0.04) * compressMask * 0.74;
-      aeroTint += vec3(0.92, 0.10, 0.14) * stagMask * 1.05;
-      aeroTint += vec3(0.06, 0.20, 0.46) * wakeMask * 0.36;
+      aeroTint += vec3(0.04, 0.58, 0.46) * suctionMask * 0.54;
+      aeroTint += vec3(0.90, 0.42, 0.06) * compressMask * 0.72;
+      aeroTint += vec3(0.96, 0.12, 0.16) * stagMask * 1.05;
+      aeroTint += vec3(0.06, 0.24, 0.54) * wakeMask * 0.34;
 
-      vec3 streakTint = mix(vec3(0.16, 0.66, 0.90), vec3(0.94, 0.42, 0.08), compressMask);
-      aeroTint += streakTint * shearStreaks * 0.28;
+      vec3 streakTint = mix(vec3(0.18, 0.76, 0.98), vec3(0.96, 0.48, 0.10), compressMask);
+      aeroTint += streakTint * shearStreaks * 0.32;
 
       float maskWeight = clamp(
-        suctionMask * 0.38 + compressMask * 0.52 + stagMask * 0.68 + wakeMask * 0.30,
+        suctionMask * 0.36 + compressMask * 0.50 + stagMask * 0.66 + wakeMask * 0.28,
         0.0,
-        0.72
+        0.70
       );
-      color = mix(color, color * 0.46 + aeroTint, maskWeight * uWindOverlay);
-      color += aeroTint * 0.18 * uWindOverlay;
-      aeroAlphaBoost = maskWeight * 0.14 * uWindOverlay;
+      color = mix(color, color * 0.52 + aeroTint, maskWeight * uWindOverlay);
+      color += aeroTint * 0.20 * uWindOverlay;
+      aeroAlphaBoost = maskWeight * 0.12 * uWindOverlay;
     }
 
-    // Translucent dark X-Ray Titanium core (~0.34 face-on) so glowing internal NACA ribs,
-    // spars & tungsten stress joints pop with crystal clarity, rising to crisp ~0.88 Fresnel rims.
-    float coreAlpha = uOpacity * 0.36;
-    float edgeAlpha = mix(coreAlpha, 0.88, clamp(pow(fresnel, 0.92) + spec * 0.16, 0.0, 1.0));
-    float alpha = clamp(edgeAlpha + aeroAlphaBoost, 0.0, 0.94);
+    // Half-transparent frosted obsidian-bronze shell (~52% center rising smoothly to crisp optical rims)
+    float coreAlpha = uOpacity * (0.54 + (frostGrain - 0.5) * 0.04);
+    float edgeAlpha = mix(coreAlpha, 0.93, clamp(pow(fresnelSoft, 1.18) * 0.72 + razorRim * 0.48 + specSharp * 0.20, 0.0, 1.0));
+    float alpha = clamp(edgeAlpha + cadGrid * 0.025 + spanPulse * 0.035 + aeroAlphaBoost, 0.0, 0.95);
 
-    // Climbing laser assembly weave band illumination
+    // Climbing laser assembly weave band illumination (warm champagne bronze + pale gold edge)
     if (uBuildActive > 0.005) {
-      vec3 laserHot = vec3(1.0, 0.93, 0.78);
-      vec3 laserTungsten = vec3(0.94, 0.54, 0.14);
-      vec3 laserCyan = vec3(0.24, 0.74, 0.98);
-      color += laserCyan * (0.24 + hexPattern * 0.90) * laserWeaveGlow;
-      color += mix(laserTungsten, laserHot, laserEdgeGlow) * laserEdgeGlow * 1.75;
-      alpha = clamp(alpha + laserEdgeGlow * 0.58 + laserWeaveGlow * 0.20, 0.0, 1.0);
+      vec3 laserHot = vec3(1.0, 0.95, 0.82);
+      vec3 laserCopper = vec3(0.96, 0.56, 0.22);
+      vec3 laserBronze = vec3(0.88, 0.66, 0.34);
+      color += laserBronze * (0.14 + hexPattern * 0.50) * laserWeaveGlow;
+      color += mix(laserCopper, laserHot, laserEdgeGlow) * laserEdgeGlow * 1.48;
+      alpha = clamp(alpha + laserEdgeGlow * 0.50 + laserWeaveGlow * 0.12, 0.0, 0.92);
     }
 
     color = applyOverlays(color, alpha);
@@ -288,6 +409,52 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     }
 
     gl_FragColor = vec4(color, clamp(alpha, 0.0, 1.0));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Inner backface smoked-amber optical glass depth pass rendered behind internal ribs/spars.
+ * Provides Beer-Lambert optical wall absorption and internal volume depth from every camera angle.
+ */
+const HOLOGRAM_BACKFACE_FRAGMENT = /* glsl */ `
+  ${SURFACE_COMMON}
+
+  void main() {
+    if (uBuildActive > 0.005) {
+      float cellJitter = (hash13(floor(vLocalPosition * 28.0)) - 0.5) * 0.032;
+      if ((vLocalPosition.y + cellJitter) - uBuildY > 0.032) {
+        discard;
+      }
+    }
+
+    if (uSlicerActive > 0.5 && vWorldPosition.y > uSlicerHeight + 0.004) {
+      discard;
+    }
+
+    if (uDissolve > 0.001) {
+      float noise = hash13(vLocalPosition * 24.0);
+      if (noise < uDissolve) {
+        discard;
+      }
+    }
+
+    vec3 normal = normalize(-vWorldNormal);
+    vec3 viewDir = normalize(vViewDirection);
+    float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
+    float innerFresnel = pow(max(1.0 - ndotv, 1e-4), 2.2);
+
+    vec3 refl = reflect(-viewDir, normal);
+    vec3 innerBounce = sampleStudioSoftboxes(refl, 2.0);
+
+    // Deep smoked-obsidian & warm amber Beer-Lambert optical wall absorption
+    vec3 absorbedAmber = vec3(0.030, 0.019, 0.011);
+    vec3 innerRim = vec3(0.42, 0.28, 0.14);
+    vec3 color = absorbedAmber + innerBounce * vec3(0.18, 0.13, 0.08) + innerRim * innerFresnel * 0.28;
+    float alpha = clamp(uOpacity * (0.18 + innerFresnel * 0.22), 0.0, 0.44);
+
+    gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -378,19 +545,19 @@ function createSurfaceUniforms(): SurfaceUniforms {
   return {
     uTime: { value: 0 },
     uOpacity: { value: 0.90 },
-    uBaseColor: { value: new Color("#0a1220") },
-    uEdgeColor: { value: new Color("#6db8e6") },
-    uFresnelPower: { value: 2.35 },
+    uBaseColor: { value: new Color("#16110c") },
+    uEdgeColor: { value: new Color("#e2b872") },
+    uFresnelPower: { value: 2.65 },
     uScanDensity: { value: 26 },
-    uScanSpeed: { value: 1.35 },
+    uScanSpeed: { value: 1.2 },
     uBrushRadius: { value: 0.32 },
     uBrushActive: { value: 0 },
     uBrushPoint: { value: new Vector3() },
-    uBrushColor: { value: new Color("#e59a3c") },
+    uBrushColor: { value: new Color("#dfa958") },
     uSlicerActive: { value: 0 },
     uSlicerHeight: { value: 0 },
     uBandWidth: { value: 0.018 },
-    uBandColor: { value: new Color("#e59a3c") },
+    uBandColor: { value: new Color("#dfa958") },
     uPulse: { value: 0 },
     uDissolve: { value: 0 },
     uWindDirection: { value: new Vector3(1, 0, 0) },
@@ -405,6 +572,7 @@ function createSurfaceUniforms(): SurfaceUniforms {
 
 export interface SurfaceMaterialBundle {
   hologram: ShaderMaterial;
+  hologramBack: ShaderMaterial;
   heatmap: ShaderMaterial;
   wireframe: ShaderMaterial;
   uniforms: SurfaceUniforms;
@@ -416,13 +584,18 @@ const WIREFRAME_VERTEX = /* glsl */ `
 
   varying vec3 vLocalPosition;
   varying vec3 vWorldPosition;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
 
   void main() {
     vLocalPosition = position;
     vec3 flexedPos = position;
     flexedPos.y += aeroFlexY(position.z);
+    vec3 flexedNormal = aeroFlexNormal(normal, position.z);
     vec4 worldPosition = modelMatrix * vec4(flexedPos, 1.0);
     vWorldPosition = worldPosition.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * flexedNormal);
+    vViewDirection = normalize(cameraPosition - worldPosition.xyz);
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }
 `;
@@ -436,23 +609,30 @@ const WIREFRAME_FRAGMENT = /* glsl */ `
 
   varying vec3 vLocalPosition;
   varying vec3 vWorldPosition;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
 
   void main() {
     if (uBuildActive > 0.005 && vLocalPosition.y > uBuildY + 0.04) {
       discard;
     }
 
-    float alpha = 0.048;
-    if (uBuildActive > 0.005) {
-      float band = 1.0 - smoothstep(0.0, 0.14, abs(vLocalPosition.y - uBuildY));
-      alpha += band * 0.22 * uBuildActive;
-    }
-
     if (uSlicerActive > 0.5 && vWorldPosition.y > uSlicerHeight) {
       discard;
     }
 
-    gl_FragColor = vec4(uEdgeColor, alpha);
+    // Trace whisper-clean platinum silhouette rims & active laser weave band without haze
+    float ndotv = clamp(abs(dot(normalize(vWorldNormal), normalize(vViewDirection))), 0.0, 1.0);
+    float edgeMask = pow(max(1.0 - ndotv, 1e-4), 3.6);
+    float alpha = edgeMask * 0.10;
+
+    if (uBuildActive > 0.005) {
+      float band = 1.0 - smoothstep(0.0, 0.14, abs(vLocalPosition.y - uBuildY));
+      alpha += band * 0.20 * uBuildActive;
+    }
+
+    vec3 wireTint = mix(vec3(0.88, 0.68, 0.38), uEdgeColor, 0.45);
+    gl_FragColor = vec4(wireTint, clamp(alpha, 0.0, 0.26));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -478,6 +658,18 @@ export function createSurfaceMaterials(): SurfaceMaterialBundle {
   });
   hologram.name = "holo-surface";
 
+  const hologramBack = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: SURFACE_VERTEX,
+    fragmentShader: HOLOGRAM_BACKFACE_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: BackSide,
+    blending: NormalBlending,
+    clipping: true,
+  });
+  hologramBack.name = "holo-surface-backface";
+
   const heatmap = new ShaderMaterial({
     uniforms: uniforms as unknown as Record<string, { value: unknown }>,
     vertexShader: SURFACE_VERTEX,
@@ -497,11 +689,11 @@ export function createSurfaceMaterials(): SurfaceMaterialBundle {
     wireframe: true,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
   });
   wireframe.name = "holo-wireframe";
 
-  return { hologram, heatmap, wireframe, uniforms, clippingPlane };
+  return { hologram, hologramBack, heatmap, wireframe, uniforms, clippingPlane };
 }
 
 /**
@@ -569,22 +761,26 @@ const SKELETON_FRAGMENT = /* glsl */ `
     }
 
     float ndotv = clamp(dot(normal, normalize(vViewDirection)), 0.0, 1.0);
-    float fresnel = pow(max(1.0 - ndotv, 1e-4), 1.75);
+    float fresnel = pow(max(1.0 - ndotv, 1e-4), 1.6);
     float keyLight = clamp(dot(normal, normalize(vec3(0.4, 0.85, 0.35))), 0.0, 1.0);
 
-    // Subtle energy current traveling outward from wing root to tips along internal frame
-    float pulseWave = 0.88 + 0.12 * sin(abs(vLocalPosition.z) * 5.2 - uTime * 2.4);
+    // Crisp harmonic energy current traveling outward from wing root to tips along internal frame
+    float flowPhase = fract(abs(vLocalPosition.z) * 0.42 - uTime * 0.34);
+    float surge = exp(-pow((flowPhase - 0.5) * 9.0, 2.0));
+    float pulseWave = 0.90 + 0.10 * sin(abs(vLocalPosition.z) * 5.2 - uTime * 2.4);
 
-    vec3 color = mix(uColor * (0.62 + keyLight * 0.48), uGlowColor, 0.28 + fresnel * 0.48);
+    vec3 color = mix(uColor * (0.58 + keyLight * 0.38), uGlowColor, 0.16 + fresnel * 0.28);
     color *= pulseWave;
-    color += uGlowColor * ignitionGlow * 1.35;
+    color += uGlowColor * (surge * 0.16 + ignitionGlow * 1.15);
+    color += vec3(1.0, 0.93, 0.78) * (fresnel * surge * 0.10);
 
     if (uSlicerActive > 0.5) {
       float band = 1.0 - smoothstep(0.0, uBandWidth * 1.3, abs(vWorldPosition.y - uSlicerHeight));
-      color = mix(color, uBandColor * 1.2, band * 0.88);
+      color = mix(color, uBandColor * 1.25, band * 0.88);
     }
 
-    float alpha = clamp(uOpacity * (0.82 + fresnel * 0.18 + ignitionGlow * 0.25), 0.0, 1.0);
+    float slicerBoost = uSlicerActive > 0.5 ? 0.22 : 0.0;
+    float alpha = clamp(uOpacity * (0.78 + fresnel * 0.16 + surge * 0.10 + ignitionGlow * 0.45) + slicerBoost, 0.0, 0.92);
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -625,7 +821,7 @@ export function createSkeletonMaterial(options: {
     uSlicerActive: { value: 0 },
     uSlicerHeight: { value: 0 },
     uBandWidth: { value: 0.018 },
-    uBandColor: { value: new Color("#e59a3c") },
+    uBandColor: { value: new Color("#dfa958") },
   };
 
   const material = new ShaderMaterial({
@@ -633,7 +829,7 @@ export function createSkeletonMaterial(options: {
     vertexShader: SKELETON_VERTEX,
     fragmentShader: SKELETON_FRAGMENT,
     transparent: true,
-    depthWrite: !options.additive,
+    depthWrite: false,
     side: DoubleSide,
     blending: options.additive ? AdditiveBlending : NormalBlending,
   });
@@ -712,24 +908,30 @@ const FLAP_FRAGMENT = /* glsl */ `
       normal = -normal;
     }
 
-    float ndotv = clamp(dot(normal, normalize(vViewDirection)), 0.0, 1.0);
+    vec3 viewDir = normalize(vViewDirection);
+    float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
     float fresnel = pow(max(1.0 - ndotv, 1e-4), 1.9);
     float keyLight = clamp(dot(normal, normalize(vec3(0.45, 0.84, 0.36))), 0.0, 1.0);
+    vec3 halfVec = normalize(normalize(vec3(0.45, 0.84, 0.36)) + viewDir);
+    float specSharp = pow(max(dot(normal, halfVec), 0.0), 72.0);
+    vec3 refl = reflect(-viewDir, normal);
+    float studioTop = smoothstep(0.25, 0.82, refl.y) * exp(-pow(refl.z * 2.0, 2.0));
 
-    // Titanium-cyan holographic airfoil flap with calibrated tungsten hinge-line accent
-    vec3 baseMetal = mix(vec3(0.06, 0.11, 0.19), vec3(0.14, 0.26, 0.40), keyLight);
-    vec3 cyanRim = vec3(0.24, 0.72, 0.98);
-    vec3 tungsten = vec3(0.96, 0.58, 0.14);
+    // Half-transparent frosted smoked-obsidian airfoil flap with studio softbox & thin-film rim
+    vec3 baseMetal = mix(vec3(0.065, 0.045, 0.028), vec3(0.245, 0.172, 0.104), keyLight);
+    vec3 champagneRim = vec3(0.94, 0.76, 0.44);
+    vec3 copperHinge = vec3(1.0, 0.60, 0.26);
 
-    // Highlight hinge leading-edge line (vFlapLocal.x near 0) so flap motion reads immediately
+    // Highlight hinge leading-edge line (vFlapLocal.x near 0) so flap articulation reads cleanly
     float hingeStripe = 1.0 - smoothstep(0.0, 0.036, abs(vFlapLocal.x));
-    float pulse = 0.86 + 0.14 * sin(uTime * 3.0);
+    float pulse = 0.90 + 0.10 * sin(uTime * 2.6);
 
-    vec3 color = baseMetal + cyanRim * fresnel * 0.78;
-    color = mix(color, tungsten * 1.2 * pulse, hingeStripe * 0.88);
-    color += vec3(1.0, 0.82, 0.48) * laserEdge * 1.45;
+    vec3 color = baseMetal + vec3(0.95, 0.88, 0.78) * (studioTop * 0.28 + specSharp * 0.44);
+    color += champagneRim * fresnel * 0.76;
+    color = mix(color, copperHinge * 1.18 * pulse, hingeStripe * 0.86);
+    color += vec3(1.0, 0.92, 0.74) * laserEdge * 1.45;
 
-    float alpha = clamp(uOpacity * (0.72 + fresnel * 0.24 + hingeStripe * 0.24 + laserEdge * 0.30), 0.0, 0.96);
+    float alpha = clamp(uOpacity * (0.58 + fresnel * 0.32 + hingeStripe * 0.26 + laserEdge * 0.28), 0.0, 0.94);
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -810,31 +1012,29 @@ const PROJECTOR_BEAM_FRAGMENT = /* glsl */ `
   varying vec3 vViewDirection;
 
   void main() {
-    // Soft Fresnel grazing fade removes hard geometric cylinder silhouette edges
+    // Heavy Fresnel edge feathering produces a whisper-soft gallery mist veil with zero hard edges
     float ndotv = abs(dot(normalize(vWorldNormal), normalize(vViewDirection)));
-    float edgeSoftness = pow(clamp(ndotv, 0.0, 1.0), 1.45);
+    float edgeSoftness = pow(clamp(ndotv, 0.0, 1.0), 2.35);
 
-    // Bright optical launch above aperture lens, smoothly dissolving upward around wing
-    float baseLaunch = smoothstep(0.0, 0.07, vUv.y);
-    float topFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.35);
+    // Quiet launch from obsidian aperture dissolving seamlessly upward before the wing
+    float baseLaunch = smoothstep(0.0, 0.12, vUv.y);
+    float topFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.95);
 
-    // Vertical volumetric light rays & upward interference scan ripples
+    // Subtle breathing optical mist currents (no harsh sci-fi beam stripes)
     float angle = vUv.x * 6.2831853;
-    float rays = 0.62
-      + 0.24 * sin(angle * 12.0 + uTime * 0.35)
-      + 0.14 * sin(angle * 24.0 - uTime * 0.62);
-    float upwardWave = 0.84 + 0.16 * sin(vUv.y * 22.0 - uTime * 2.6);
-    float laserCurtain = smoothstep(0.86, 1.0, sin(angle * 8.0 - uTime * 0.48)) * 0.55;
+    float mistWaves = 0.68
+      + 0.20 * sin(angle * 6.0 + uTime * 0.22)
+      + 0.12 * sin(angle * 14.0 - uTime * 0.36);
+    float upwardBreath = 0.88 + 0.12 * sin(vUv.y * 16.0 - uTime * 1.6);
 
-    // Brighten optical beam with subtle tungsten energy during Laser Assembly Builds
-    vec3 color = mix(uBeamColor, uAccentColor, uBuildActive * 0.40 + laserCurtain * 0.22);
-    float alpha = baseLaunch * topFade * edgeSoftness * (rays * 0.22 + laserCurtain * 0.12) * upwardWave * uIntensity;
+    vec3 color = mix(uBeamColor, uAccentColor, uBuildActive * 0.38);
+    float alpha = baseLaunch * topFade * edgeSoftness * mistWaves * upwardBreath * (0.095 + uBuildActive * 0.065) * uIntensity;
 
     if (alpha < 0.002) {
       discard;
     }
 
-    gl_FragColor = vec4(color * (0.95 + uBuildActive * 0.48), clamp(alpha, 0.0, 0.56));
+    gl_FragColor = vec4(color * (0.88 + uBuildActive * 0.38), clamp(alpha, 0.0, 0.20));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -854,10 +1054,10 @@ export function createProjectorBeamMaterial(options?: {
 }): { material: ShaderMaterial; uniforms: ProjectorBeamUniforms } {
   const uniforms: ProjectorBeamUniforms = {
     uTime: { value: 0 },
-    uIntensity: { value: 0.85 },
+    uIntensity: { value: 0.78 },
     uBuildActive: { value: 0 },
-    uBeamColor: { value: new Color(options?.beamColor ?? "#42b0e8") },
-    uAccentColor: { value: new Color(options?.accentColor ?? "#e59a3c") },
+    uBeamColor: { value: new Color(options?.beamColor ?? "#e2bc7e") },
+    uAccentColor: { value: new Color(options?.accentColor ?? "#f09d52") },
   };
 
   const material = new ShaderMaterial({
@@ -870,6 +1070,304 @@ export function createProjectorBeamMaterial(options?: {
     blending: AdditiveBlending,
   });
   material.name = "holo-projector-beam";
+
+  return { material, uniforms };
+}
+
+/**
+ * Optical Fresnel diffraction aperture lens shader inside the 3D holo-projector emitter well.
+ * Renders crisp concentric interference rings, rotating optical iris segments, and a focused photon core.
+ */
+const EMITTER_LENS_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const EMITTER_LENS_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uBuildActive;
+
+  varying vec2 vUv;
+
+  void main() {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float r = length(centered);
+    if (r > 1.0) {
+      discard;
+    }
+
+    float angle = r > 1e-4 ? atan(centered.y, centered.x) : 0.0;
+
+    // Deep smoked-obsidian optical lens chamber with quiet pearl-white pinpoint center
+    float core = exp(-r * r * 28.0);
+    float innerHalo = exp(-r * r * 4.4);
+
+    // Delicate expanding monochrome optical ripples + razor-thin horological concentric rings
+    float rings = smoothstep(0.84, 1.0, sin(r * 24.0 - uTime * 1.8));
+    float crispRing1 = 1.0 - smoothstep(0.0, 0.014, abs(r - 0.38));
+    float crispRing2 = 1.0 - smoothstep(0.0, 0.012, abs(r - 0.68));
+    float crispRing3 = 1.0 - smoothstep(0.0, 0.018, abs(r - 0.95));
+
+    // Rotating 12-blade minimalist iris hairline ticks
+    float irisMask = smoothstep(0.56, 0.60, r) * (1.0 - smoothstep(0.84, 0.88, r));
+    float blades = smoothstep(0.88, 0.97, sin(angle * 12.0 + uTime * 0.30)) * irisMask;
+
+    // Quiet single sweeping pearl caustic
+    float sweep = smoothstep(0.95, 1.0, sin(angle * 2.0 - uTime * 0.85)) * smoothstep(0.22, 0.84, r);
+
+    vec3 obsidianMist = vec3(0.16, 0.12, 0.08);
+    vec3 brushedBronze = vec3(0.84, 0.64, 0.34);
+    vec3 paleChampagne = vec3(1.0, 0.93, 0.78);
+    vec3 warmCopper = vec3(0.96, 0.56, 0.24);
+
+    vec3 color = obsidianMist * innerHalo * 0.85;
+    color += brushedBronze * (innerHalo * 0.18 + rings * 0.09 * (1.0 - r) + crispRing1 * 0.38 + crispRing2 * 0.26 + crispRing3 * 0.44);
+    color += mix(brushedBronze, warmCopper, 0.48 + uBuildActive * 0.35) * (blades * 0.38 + sweep * 0.24);
+    color += mix(brushedBronze, paleChampagne, core) * core * (0.58 + uBuildActive * 0.28);
+
+    float edgeFade = 1.0 - smoothstep(0.93, 1.0, r);
+    float alpha = clamp((innerHalo * 0.28 + core * 0.62 + crispRing1 * 0.36 + crispRing2 * 0.28 + crispRing3 * 0.46 + rings * 0.08 + blades * 0.26) * edgeFade * uIntensity, 0.0, 0.78);
+
+    gl_FragColor = vec4(color, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface EmitterLensUniforms {
+  uTime: { value: number };
+  uIntensity: { value: number };
+  uBuildActive: { value: number };
+}
+
+export function createEmitterLensMaterial(): {
+  material: ShaderMaterial;
+  uniforms: EmitterLensUniforms;
+} {
+  const uniforms: EmitterLensUniforms = {
+    uTime: { value: 0 },
+    uIntensity: { value: 0.95 },
+    uBuildActive: { value: 0 },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: EMITTER_LENS_VERTEX,
+    fragmentShader: EMITTER_LENS_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+  });
+  material.name = "holo-emitter-lens";
+
+  return { material, uniforms };
+}
+
+/**
+ * Rising optical photon dust motes drifting smoothly upward through the holo-projector light cone.
+ * Uses GPU-animated cylindrical motion and soft circular Gaussian halos with zero per-frame JS buffer writes.
+ */
+const PHOTON_DUST_VERTEX = /* glsl */ `
+  uniform float uTime;
+  uniform float uPixelRatio;
+  uniform float uBaseY;
+  uniform float uBeamHeight;
+
+  attribute vec4 aParams; // x: angle, y: radialFrac, z: phase, w: speed
+  attribute float aSize;
+  attribute float aTint;  // 0..1 cyan -> ice -> tungsten
+
+  varying float vHeightFrac;
+  varying float vTint;
+  varying float vTwinkle;
+
+  void main() {
+    float h = fract(aParams.z + uTime * aParams.w);
+    vHeightFrac = h;
+    vTint = aTint;
+
+    // Cone widens gently from aperture (r ~ 0.68) to wing zone (r ~ 1.48)
+    float coneRadius = mix(0.68, 1.48, h) * aParams.y;
+    float swirlAngle = aParams.x + h * 0.42 + uTime * 0.14 * (0.6 + aParams.y * 0.4);
+    float y = uBaseY + h * uBeamHeight;
+
+    vec3 worldPos = vec3(
+      cos(swirlAngle) * coneRadius,
+      y,
+      sin(swirlAngle) * coneRadius
+    );
+
+    vTwinkle = 0.72 + 0.28 * sin(uTime * 3.8 + aParams.z * 28.0);
+
+    vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    float dist = max(-mvPos.z, 1.0);
+    gl_PointSize = clamp((aSize * uPixelRatio * 240.0) / dist, 1.8, 14.0);
+  }
+`;
+
+const PHOTON_DUST_FRAGMENT = /* glsl */ `
+  uniform float uIntensity;
+  uniform float uBuildActive;
+
+  varying float vHeightFrac;
+  varying float vTint;
+  varying float vTwinkle;
+
+  void main() {
+    vec2 p = gl_PointCoord - 0.5;
+    float r2 = dot(p, p);
+    if (r2 > 0.25) {
+      discard;
+    }
+
+    // Soft optical bokeh core with gentle outer glow
+    float core = exp(-r2 * 34.0);
+    float halo = exp(-r2 * 10.5) * 0.45;
+    float shape = core + halo;
+
+    float fadeIn = smoothstep(0.0, 0.14, vHeightFrac);
+    float fadeOut = 1.0 - smoothstep(0.62, 1.0, vHeightFrac);
+
+    vec3 warmBronze = vec3(0.84, 0.62, 0.32);
+    vec3 paleChampagne = vec3(0.99, 0.90, 0.72);
+    vec3 roseCopper = vec3(0.95, 0.54, 0.24);
+
+    vec3 tintColor = vTint < 0.78
+      ? mix(warmBronze, paleChampagne, vTint / 0.78)
+      : mix(paleChampagne, roseCopper, (vTint - 0.78) / 0.22);
+
+    float boost = 0.78 + uBuildActive * 0.38;
+    float alpha = clamp(shape * fadeIn * fadeOut * vTwinkle * uIntensity * 0.46 * boost, 0.0, 0.74);
+
+    gl_FragColor = vec4(tintColor * (0.95 + core * 0.35), alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface PhotonDustUniforms {
+  uTime: { value: number };
+  uPixelRatio: { value: number };
+  uBaseY: { value: number };
+  uBeamHeight: { value: number };
+  uIntensity: { value: number };
+  uBuildActive: { value: number };
+}
+
+export function createPhotonDustMaterial(params: {
+  baseY: number;
+  beamHeight: number;
+}): {
+  material: ShaderMaterial;
+  uniforms: PhotonDustUniforms;
+} {
+  const uniforms: PhotonDustUniforms = {
+    uTime: { value: 0 },
+    uPixelRatio: { value: typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1 },
+    uBaseY: { value: params.baseY },
+    uBeamHeight: { value: params.beamHeight },
+    uIntensity: { value: 0.92 },
+    uBuildActive: { value: 0 },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: PHOTON_DUST_VERTEX,
+    fragmentShader: PHOTON_DUST_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  });
+  material.name = "holo-photon-dust";
+
+  return { material, uniforms };
+}
+
+/**
+ * Optical radial-faded laser scan ring for the climbing holographic assembly sweep.
+ * Renders a razor-sharp incandescent perimeter + rotating radar ticks with a silky inward fade to zero (no solid saucer).
+ */
+const LASER_SCAN_DISC_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const LASER_SCAN_DISC_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+
+  varying vec2 vUv;
+
+  void main() {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float r = length(centered);
+    if (r > 1.0 || r < 0.58) {
+      discard;
+    }
+
+    float angle = r > 1e-4 ? atan(centered.y, centered.x) : 0.0;
+
+    // Razor-sharp outer laser perimeter + delicate inner calibration ring
+    float outerRim = 1.0 - smoothstep(0.0, 0.022, abs(r - 0.98));
+    float innerRim = 1.0 - smoothstep(0.0, 0.012, abs(r - 0.89));
+    // Soft inward trailing optical veil dissolving cleanly to zero before r = 0.60
+    float inwardVeil = smoothstep(0.60, 0.98, r) * (1.0 - smoothstep(0.98, 1.0, r));
+    // Fine rotating 24-tick radial vernier marks near the perimeter
+    float tickMask = smoothstep(0.89, 0.91, r) * (1.0 - smoothstep(0.96, 0.98, r));
+    float ticks = smoothstep(0.88, 0.98, sin(angle * 24.0 - uTime * 1.6)) * tickMask;
+    // Dual counter-sweeping laser emitter hotspots along the ring
+    float emitterArc = smoothstep(0.82, 1.0, sin(angle * 2.0 + uTime * 2.8));
+
+    vec3 champagneGold = vec3(0.92, 0.72, 0.40);
+    vec3 roseCopper = vec3(0.96, 0.54, 0.22);
+    vec3 paleHot = vec3(1.0, 0.94, 0.80);
+
+    vec3 color = champagneGold * (inwardVeil * 0.22 + innerRim * 0.48);
+    color += mix(champagneGold, roseCopper, 0.52 + emitterArc * 0.48) * (outerRim * 0.90 + ticks * 0.52);
+    color += paleHot * outerRim * emitterArc * 0.56;
+
+    float alpha = clamp((inwardVeil * 0.10 + innerRim * 0.28 + outerRim * 0.78 + ticks * 0.36) * uOpacity, 0.0, 0.84);
+    gl_FragColor = vec4(color, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface LaserScanDiscUniforms {
+  uTime: { value: number };
+  uOpacity: { value: number };
+}
+
+export function createLaserScanDiscMaterial(): {
+  material: ShaderMaterial;
+  uniforms: LaserScanDiscUniforms;
+} {
+  const uniforms: LaserScanDiscUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0 },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: LASER_SCAN_DISC_VERTEX,
+    fragmentShader: LASER_SCAN_DISC_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+  });
+  material.name = "holo-laser-scan-disc";
 
   return { material, uniforms };
 }
@@ -1140,9 +1638,30 @@ const GRID_FRAGMENT = /* glsl */ `
   uniform float uSpokeCount;
   uniform vec3  uBrushPoint;
   uniform float uBrushActive;
+  uniform vec3  uModelOffset;
+  uniform float uModelSpan;
+  uniform float uBeamIntensity;
+  uniform float uWindActive;
 
   varying vec2 vUv;
   varying vec3 vWorldPosition;
+
+  float floorHash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float floorNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(floorHash(i), floorHash(i + vec2(1.0, 0.0)), u.x),
+      mix(floorHash(i + vec2(0.0, 1.0)), floorHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
 
   void main() {
     vec2 centered = vUv - 0.5;
@@ -1154,32 +1673,74 @@ const GRID_FRAGMENT = /* glsl */ `
     float angle = length(centered) > 1e-4 ? atan(centered.y, centered.x) : 0.0;
     float dist = radial * uRadius;
 
-    float ringPhase = fract(dist / uRingSpacing - uTime * 0.045);
-    float rings = smoothstep(0.93, 1.0, ringPhase) + smoothstep(0.07, 0.0, ringPhase);
+    vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+    float ndotv = clamp(viewDir.y, 0.0, 1.0);
+    float floorFresnel = pow(max(1.0 - ndotv, 1e-4), 3.1);
+
+    // Satin brushed dark-obsidian mirror lacquer micro-roughness texture
+    float satinGrain = floorNoise(vWorldPosition.xz * 2.4) * 0.55
+      + floorNoise(vWorldPosition.xz * 7.8 + vec2(3.2, -1.7)) * 0.30
+      + floorNoise(vec2(dist * 9.5, angle * 18.0)) * 0.15;
+
+    // 1. Deep piano-black smoked-obsidian studio lacquer base with subtle Fresnel studio reflections
+    vec3 obsidianBase = vec3(0.008, 0.009, 0.011);
+    vec3 refl = reflect(-viewDir, normalize(vec3((satinGrain - 0.5) * 0.038, 1.0, (satinGrain - 0.5) * 0.038)));
+    float softboxStrip = smoothstep(0.16, 0.72, refl.y) * exp(-pow(refl.z * 2.6, 2.0));
+    float coolCyclo = pow(max(dot(refl, normalize(vec3(-0.84, 0.30, 0.44))), 0.0), 6.0);
+    vec3 studioRefl = vec3(0.062, 0.058, 0.052) * softboxStrip + vec3(0.026, 0.038, 0.056) * coolCyclo;
+
+    // 2. Refined roughness-blurred mirrored reflection of the glowing emitter & floating hologram silhouette
+    vec2 p = vWorldPosition.xz;
+    float plinthR = length(p);
+    // Warm golden glow hugging the obsidian projector collar across the dark mirror floor
+    float apertureMirror = exp(-pow((plinthR - 1.56) * 1.15, 2.0)) * smoothstep(1.38, 1.62, plinthR);
+    float broadAura = exp(-plinthR * plinthR * 0.16) * smoothstep(1.36, 1.88, plinthR);
+
+    // Elongated elliptical soft mirror reflection of the floating wing silhouette (tracks model offset & span)
+    vec2 modelP = p - uModelOffset.xz * 1.15;
+    float spanAxis = max(uModelSpan * 1.12, 0.85);
+    float wingEllipse = length(vec2(modelP.x / 0.88, modelP.y / spanAxis));
+    float wingMirror = exp(-wingEllipse * wingEllipse * 1.55) * smoothstep(1.44, 1.92, plinthR);
+    float shimmer = 0.88 + 0.12 * satinGrain;
+
+    vec3 champagneRefl = vec3(0.84, 0.62, 0.32) * (apertureMirror * 0.20 + broadAura * 0.08 + wingMirror * 0.16)
+      * uBeamIntensity * shimmer * (0.52 + floorFresnel * 0.70);
+
+    // Subtle cool cyan/emerald reflection tint on the dark mirror floor when Wind Tunnel is active
+    vec3 windMirrorTint = vec3(0.06, 0.38, 0.58) * broadAura * uWindActive * (0.12 + floorFresnel * 0.24) * shimmer;
+
+    // 3. Grounded ambient contact-occlusion shadow ring beneath the heavy obsidian plinth
+    float aoRing = smoothstep(1.36, 1.58, plinthR) * (1.0 - smoothstep(1.58, 2.06, plinthR));
+
+    // 4. Refined architectural radial datum rings & cardinal ticks etched inside the dark glass floor
+    float ringPhase = fract(dist / uRingSpacing - uTime * 0.025);
+    float rings = (smoothstep(0.958, 1.0, ringPhase) + smoothstep(0.042, 0.0, ringPhase))
+      * smoothstep(1.58, 1.90, plinthR);
 
     float spokePhase = fract((angle / 6.2831853) * uSpokeCount);
-    float spokes = smoothstep(0.985, 1.0, spokePhase) + smoothstep(0.015, 0.0, spokePhase);
-    spokes *= smoothstep(0.08, 0.45, radial);
+    float spokes = (smoothstep(0.988, 1.0, spokePhase) + smoothstep(0.012, 0.0, spokePhase))
+      * smoothstep(1.62, 2.15, plinthR);
 
     float cardinalPhase = fract((angle / 6.2831853) * 12.0);
-    float cardinals = (smoothstep(0.98, 1.0, cardinalPhase) + smoothstep(0.02, 0.0, cardinalPhase))
-      * smoothstep(0.28, 0.34, radial)
-      * (1.0 - smoothstep(0.86, 0.94, radial));
+    float cardinals = (smoothstep(0.985, 1.0, cardinalPhase) + smoothstep(0.015, 0.0, cardinalPhase))
+      * smoothstep(1.60, 1.82, plinthR)
+      * (1.0 - smoothstep(0.84, 0.94, radial));
 
-    float pulse = smoothstep(0.02, 0.0, abs(fract(dist / uRadius - uTime * 0.1) - 0.5) - 0.48);
+    float brushDist = length(p - uBrushPoint.xz);
+    float brushBeacon = uBrushActive * (1.0 - smoothstep(0.0, 1.65, brushDist)) * 0.42;
 
-    float brushDist = length(vWorldPosition.xz - uBrushPoint.xz);
-    float brushBeacon = uBrushActive * (1.0 - smoothstep(0.0, 1.65, brushDist)) * 0.58;
+    float etchStrength = rings * 0.32 + spokes * 0.11 + cardinals * 0.28 + brushBeacon;
+    vec3 champagneEtch = vec3(0.82, 0.64, 0.36);
+    vec3 etchColor = mix(uColor, champagneEtch, clamp(cardinals * 0.48 + brushBeacon, 0.0, 0.85)) * etchStrength * 0.34;
 
-    float strength = rings * 0.52 + spokes * 0.26 + cardinals * 0.42 + pulse * 0.36 + brushBeacon;
-    float falloff = 1.0 - smoothstep(0.24, 1.0, radial);
+    vec3 color = obsidianBase + studioRefl * (0.38 + floorFresnel * 0.88) + champagneRefl + windMirrorTint + etchColor;
+    // Deepen immediate plinth contact seam for solid physical weight
+    color *= (1.0 - aoRing * 0.62);
 
-    vec3 tungsten = vec3(0.90, 0.60, 0.24);
-    vec3 baseTint = mix(uColor, tungsten, clamp(cardinals * 0.55 + brushBeacon, 0.0, 0.85));
-    vec3 color = baseTint * strength;
-    float alpha = strength * falloff * 0.52;
+    float edgeFade = 1.0 - smoothstep(0.32, 0.98, radial);
+    float alpha = clamp(edgeFade * (0.88 + etchStrength * 0.12), 0.0, 0.96);
 
-    gl_FragColor = vec4(color, clamp(alpha, 0.0, 1.0));
+    gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -1193,6 +1754,10 @@ export interface GridUniforms {
   uSpokeCount: { value: number };
   uBrushPoint: { value: Vector3 };
   uBrushActive: { value: number };
+  uModelOffset: { value: Vector3 };
+  uModelSpan: { value: number };
+  uBeamIntensity: { value: number };
+  uWindActive: { value: number };
 }
 
 export function createFloorGridMaterial(): {
@@ -1201,12 +1766,16 @@ export function createFloorGridMaterial(): {
 } {
   const uniforms: GridUniforms = {
     uTime: { value: 0 },
-    uColor: { value: new Color("#64748b") },
+    uColor: { value: new Color("#666a72") },
     uRadius: { value: 14 },
-    uRingSpacing: { value: 0.72 },
+    uRingSpacing: { value: 0.78 },
     uSpokeCount: { value: 48 },
     uBrushPoint: { value: new Vector3() },
     uBrushActive: { value: 0 },
+    uModelOffset: { value: new Vector3() },
+    uModelSpan: { value: 1.35 },
+    uBeamIntensity: { value: 1 },
+    uWindActive: { value: 0 },
   };
 
   const material = new ShaderMaterial({
@@ -1215,12 +1784,198 @@ export function createFloorGridMaterial(): {
     fragmentShader: GRID_FRAGMENT,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
   });
-  material.name = "holo-floor-grid";
+  material.name = "holo-mirror-floor";
 
   return { material, uniforms };
 }
+
+/**
+ * Animated procedural optical glass caustics projected across the dark mirror floor ring.
+ * Dual-octave Voronoi interference webs dance organically around the obsidian projector base.
+ */
+const CAUSTICS_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vWorldPosition;
+
+  void main() {
+    vUv = uv;
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const CAUSTICS_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uBuildActive;
+  uniform vec3  uModelOffset;
+
+  varying vec2 vUv;
+  varying vec3 vWorldPosition;
+
+  vec2 causticHash2(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453);
+  }
+
+  float causticVoronoi(vec2 x, float t) {
+    vec2 n = floor(x);
+    vec2 f = fract(x);
+    float md1 = 8.0;
+    float md2 = 8.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 o = causticHash2(n + g);
+        o = 0.5 + 0.42 * sin(t + 6.28318 * o);
+        vec2 r = g + o - f;
+        float d = dot(r, r);
+        if (d < md1) {
+          md2 = md1;
+          md1 = d;
+        } else if (d < md2) {
+          md2 = d;
+        }
+      }
+    }
+    float edge = sqrt(md2) - sqrt(md1);
+    return exp(-edge * 11.2);
+  }
+
+  void main() {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float r = length(centered);
+    if (r > 1.0 || r < 0.44) {
+      discard;
+    }
+
+    vec2 p = vWorldPosition.xz - uModelOffset.xz * 0.42;
+    float t = uTime * 0.48;
+
+    // Fine dual-octave optical glass prism caustics with organic lens-refraction shimmer
+    float c1 = causticVoronoi(p * 2.45 + vec2(t * 0.12, -t * 0.08), t);
+    float c2 = causticVoronoi(p * 4.15 - vec2(t * 0.09, t * 0.14), t * 1.24 + 1.7);
+    float web = clamp(c1 * 0.58 + c2 * 0.44 + c1 * c2 * 0.92, 0.0, 1.4);
+    web = pow(web, 1.85);
+
+    // Focused annular optical caustic halo hugging the obsidian projector base
+    float innerFade = smoothstep(0.46, 0.58, r);
+    float outerFade = pow(1.0 - smoothstep(0.58, 1.0, r), 1.45);
+    float envelope = innerFade * outerFade;
+
+    // Delicate warm champagne-gold refractive filaments with subtle copper dispersion
+    vec3 warmGold = vec3(0.88, 0.64, 0.30);
+    vec3 copperTint = vec3(0.94, 0.50, 0.22);
+    vec3 paleCore = vec3(1.0, 0.93, 0.78);
+
+    vec3 color = mix(warmGold, copperTint, clamp(c2 * 0.42, 0.0, 1.0));
+    color = mix(color, paleCore, smoothstep(0.52, 1.15, web));
+
+    float strength = web * envelope * uIntensity * (0.145 + uBuildActive * 0.12);
+    if (strength < 0.002) {
+      discard;
+    }
+
+    gl_FragColor = vec4(color * (0.88 + web * 0.36), clamp(strength, 0.0, 0.26));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface CausticsUniforms {
+  uTime: { value: number };
+  uIntensity: { value: number };
+  uBuildActive: { value: number };
+  uModelOffset: { value: Vector3 };
+}
+
+export function createCausticsMaterial(): {
+  material: ShaderMaterial;
+  uniforms: CausticsUniforms;
+} {
+  const uniforms: CausticsUniforms = {
+    uTime: { value: 0 },
+    uIntensity: { value: 0.85 },
+    uBuildActive: { value: 0 },
+    uModelOffset: { value: new Vector3() },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: CAUSTICS_VERTEX,
+    fragmentShader: CAUSTICS_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  });
+  material.name = "holo-optical-caustics";
+
+  return { material, uniforms };
+}
+
+/**
+ * Cinema-grade post-processing pass combining:
+ * 1. Radial edge chromatic dispersion (zero at center, gentle optical lens split toward viewport corners)
+ * 2. Soft studio lens vignette framing the 3D specimen
+ * 3. Triangular-PDF filmic micro-dither eliminating 8-bit dark gradient banding
+ */
+export const OpticalCinemaShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uChromaticAmount: { value: 0.0016 },
+    uVignetteStrength: { value: 0.34 },
+    uDitherAmount: { value: 0.0032 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uChromaticAmount;
+    uniform float uVignetteStrength;
+    uniform float uDitherAmount;
+
+    varying vec2 vUv;
+
+    float ditherHash(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec2 centered = vUv - 0.5;
+      float r2 = dot(centered, centered);
+      // Radial cubic falloff: 100% razor-sharp center, subtle optical dispersion near lens perimeter
+      vec2 shift = centered * (r2 * uChromaticAmount * 3.6);
+
+      float r = texture2D(tDiffuse, clamp(vUv + shift, 0.0, 1.0)).r;
+      vec4 baseSample = texture2D(tDiffuse, vUv);
+      float b = texture2D(tDiffuse, clamp(vUv - shift, 0.0, 1.0)).b;
+
+      vec3 color = vec3(r, baseSample.g, b);
+
+      // Soft studio optical vignette framing the specimen cleanly
+      float vignette = 1.0 - smoothstep(0.18, 0.92, r2 * 1.55) * uVignetteStrength;
+      color *= vignette;
+
+      // Triangular-PDF micro-dither removes banding in dark obsidian gradients
+      float n1 = ditherHash(gl_FragCoord.xy);
+      float n2 = ditherHash(gl_FragCoord.xy + vec2(17.1, 31.7));
+      color += (n1 - n2) * uDitherAmount;
+
+      gl_FragColor = vec4(max(color, vec3(0.0)), baseSample.a);
+    }
+  `,
+};
 
 const RETICLE_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -1334,7 +2089,7 @@ export function createSymmetryPlaneMaterial(): {
   uniforms: { uColor: { value: Color }; uTime: { value: number }; uOpacity: { value: number } };
 } {
   const uniforms = {
-    uColor: { value: new Color("#8fa7c7") },
+    uColor: { value: new Color("#b6bac2") },
     uTime: { value: 0 },
     uOpacity: { value: 0 },
   };

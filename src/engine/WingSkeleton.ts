@@ -4,15 +4,14 @@ import {
   BufferAttribute,
   BufferGeometry,
   CatmullRomCurve3,
+  CircleGeometry,
   Color,
-  DoubleSide,
   Group,
   IcosahedronGeometry,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
   OctahedronGeometry,
-  RingGeometry,
   ShaderMaterial,
   TorusGeometry,
   TubeGeometry,
@@ -22,8 +21,10 @@ import type { PresetId } from "../types";
 import { clamp01, lerp, smoothstep, TAU } from "../utils/math";
 import {
   createFlapMaterial,
+  createLaserScanDiscMaterial,
   createSkeletonMaterial,
   type FlapUniforms,
+  type LaserScanDiscUniforms,
   type SkeletonUniforms,
 } from "./shaders";
 
@@ -263,26 +264,27 @@ export class WingSkeleton {
 
   private readonly ribBundle = createSkeletonMaterial({
     name: "holo-internal-ribs",
-    color: "#154f7a",
-    glowColor: "#46b8f5",
-    opacity: 0.90,
+    color: "#6b4a26",
+    glowColor: "#b5884d",
+    opacity: 0.30,
   });
 
   private readonly sparBundle = createSkeletonMaterial({
     name: "holo-internal-spars",
-    color: "#2b73a6",
-    glowColor: "#9ee2ff",
-    opacity: 0.95,
+    color: "#876134",
+    glowColor: "#cfa466",
+    opacity: 0.36,
   });
 
   private readonly nodeBundle = createSkeletonMaterial({
     name: "holo-stress-nodes",
-    color: "#e07e1b",
-    glowColor: "#ffd480",
-    opacity: 0.98,
+    color: "#b8672e",
+    glowColor: "#e6b67c",
+    opacity: 0.44,
   });
 
-  private readonly laserScanRing: Mesh<RingGeometry, MeshBasicMaterial>;
+  private readonly laserScanRing: Mesh<CircleGeometry, ShaderMaterial>;
+  private readonly laserScanUniforms: LaserScanDiscUniforms;
   private readonly laserScanOuter: Mesh<TorusGeometry, MeshBasicMaterial>;
 
   private ribsMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
@@ -295,25 +297,19 @@ export class WingSkeleton {
   public constructor(preset: PresetId) {
     this.group.name = "wing-aerospace-skeleton";
 
-    const scanPlaneGeo = new RingGeometry(0.18, 1.56, 64);
+    const scanPlaneGeo = new CircleGeometry(1.58, 72);
     scanPlaneGeo.rotateX(-Math.PI / 2);
-    const scanPlaneMat = new MeshBasicMaterial({
-      color: new Color("#4ec8ff"),
-      transparent: true,
-      opacity: 0,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    this.laserScanRing = new Mesh(scanPlaneGeo, scanPlaneMat);
+    const scanDiscBundle = createLaserScanDiscMaterial();
+    this.laserScanUniforms = scanDiscBundle.uniforms;
+    this.laserScanRing = new Mesh(scanPlaneGeo, scanDiscBundle.material);
     this.laserScanRing.visible = false;
     this.laserScanRing.renderOrder = 5;
     this.group.add(this.laserScanRing);
 
-    const scanRimGeo = new TorusGeometry(1.56, 0.014, 10, 64);
+    const scanRimGeo = new TorusGeometry(1.58, 0.0065, 10, 72);
     scanRimGeo.rotateX(Math.PI / 2);
     const scanRimMat = new MeshBasicMaterial({
-      color: new Color("#f5a63d"),
+      color: new Color("#e8bf74"),
       transparent: true,
       opacity: 0,
       blending: AdditiveBlending,
@@ -376,13 +372,13 @@ export class WingSkeleton {
     const ribsGeo = mergeGeometries(ribGeos);
     this.ribsMesh = new Mesh(ribsGeo, this.ribBundle.material);
     this.ribsMesh.name = "aerospace-internal-ribs";
-    this.ribsMesh.renderOrder = 1;
+    this.ribsMesh.renderOrder = 2;
     this.group.add(this.ribsMesh);
 
     const sparsGeo = mergeGeometries(sparGeos);
     this.sparsMesh = new Mesh(sparsGeo, this.sparBundle.material);
     this.sparsMesh.name = "aerospace-main-spars";
-    this.sparsMesh.renderOrder = 1;
+    this.sparsMesh.renderOrder = 2;
     this.group.add(this.sparsMesh);
 
     const nodeGeos: BufferGeometry[] = [];
@@ -527,7 +523,7 @@ export class WingSkeleton {
 
       const mesh = new Mesh(bladeGeo, flapBundle.material);
       mesh.name = sideSign > 0 ? "starboard-aileron" : "port-aileron";
-      mesh.renderOrder = 2;
+      mesh.renderOrder = 4;
       mesh.frustumCulled = false;
       pivot.add(mesh);
       this.group.add(pivot);
@@ -685,7 +681,7 @@ export class WingSkeleton {
 
       const mesh = new Mesh(bladeGeo, flapBundle.material);
       mesh.name = sideSign > 0 ? "starboard-f1-drs" : "port-f1-drs";
-      mesh.renderOrder = 2;
+      mesh.renderOrder = 4;
       mesh.frustumCulled = false;
       pivot.add(mesh);
       this.group.add(pivot);
@@ -803,7 +799,7 @@ export class WingSkeleton {
 
       const mesh = new Mesh(bladeGeo, flapBundle.material);
       mesh.name = sideSign > 0 ? "starboard-uav-elevon" : "port-uav-elevon";
-      mesh.renderOrder = 2;
+      mesh.renderOrder = 4;
       mesh.frustumCulled = false;
       pivot.add(mesh);
       this.group.add(pivot);
@@ -941,9 +937,9 @@ export class WingSkeleton {
       u.uSlicerHeight.value = params.slicerHeight;
     }
 
-    this.ribBundle.uniforms.uOpacity.value = 0.90 * params.skeletonOpacity;
-    this.sparBundle.uniforms.uOpacity.value = 0.95 * params.skeletonOpacity;
-    this.nodeBundle.uniforms.uOpacity.value = 0.98 * params.skeletonOpacity;
+    this.ribBundle.uniforms.uOpacity.value = 0.28 * params.skeletonOpacity;
+    this.sparBundle.uniforms.uOpacity.value = 0.34 * params.skeletonOpacity;
+    this.nodeBundle.uniforms.uOpacity.value = 0.42 * params.skeletonOpacity;
 
     // Climbing horizontal laser scan ring synced to the active outer-skin weave plane
     const showScan = params.buildActive > 0.015 && params.skeletonOpacity > 0.2;
@@ -955,8 +951,9 @@ export class WingSkeleton {
       const radiusScale = Math.max(0.75, params.flexSpan / 1.35);
       this.laserScanRing.scale.set(radiusScale, 1, radiusScale);
       this.laserScanOuter.scale.set(radiusScale, 1, radiusScale);
-      this.laserScanRing.material.opacity = 0.22 * params.buildActive;
-      this.laserScanOuter.material.opacity = 0.85 * params.buildActive;
+      this.laserScanUniforms.uTime.value = params.timeSeconds;
+      this.laserScanUniforms.uOpacity.value = 0.88 * params.buildActive;
+      this.laserScanOuter.material.opacity = 0.68 * params.buildActive;
     }
 
     const visible = params.skeletonOpacity > 0.03;

@@ -6,24 +6,33 @@ import {
   CircleGeometry,
   Color,
   CylinderGeometry,
-  DoubleSide,
   Group,
   LatheGeometry,
   LineBasicMaterial,
   LineSegments,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
+  Points,
   ShaderMaterial,
+  SphereGeometry,
   TorusGeometry,
   Vector2,
   Vector3,
 } from "three";
-import { TAU } from "../utils/math";
+import { mulberry32, TAU } from "../utils/math";
 import {
+  createCausticsMaterial,
+  createEmitterLensMaterial,
+  createPhotonDustMaterial,
   createProjectorBeamMaterial,
+  type CausticsUniforms,
+  type EmitterLensUniforms,
+  type PhotonDustUniforms,
   type ProjectorBeamUniforms,
 } from "./shaders";
+import type { HardwareMicroTextures } from "./StudioEnvironment";
 
 const FLOOR_Y = -1.42;
 
@@ -31,10 +40,11 @@ const FLOOR_Y = -1.42;
  * Composite multi-part machined PBR 3D Holo-Projector Emitter Stage:
  * 1. Stepped bead-blasted titanium base plinth grounded flush on the studio floor
  * 2. Machined brushed-titanium optical aperture collar & recessed dark lens well
- * 3. 12 radial cooling fins & 3 calibrated tungsten orientation nodes
- * 4. Dual counter-rotating precision calibration gimbal rings
- * 5. Layered upward volumetric projection light cones & focused vertical laser filaments
- * 6. Floating 3D wingspan & root-chord measurement arcs dynamically scaled to the active preset
+ * 3. Optical Fresnel diffraction aperture lens with rotating 12-blade iris & photon core
+ * 4. 12 radial cooling fins & 3 calibrated tungsten orientation nodes
+ * 5. Dual counter-rotating precision calibration gimbal rings
+ * 6. Layered upward volumetric projection light cones, rising photon dust stream & laser filaments
+ * 7. Floating 3D wingspan & root-chord measurement arcs dynamically scaled to the active preset
  */
 export class HoloProjectorStage {
   public readonly group = new Group();
@@ -51,9 +61,19 @@ export class HoloProjectorStage {
     mesh: Mesh<CylinderGeometry, ShaderMaterial>;
     uniforms: ProjectorBeamUniforms;
   };
+  private readonly emitterLens: {
+    mesh: Mesh<CircleGeometry, ShaderMaterial>;
+    uniforms: EmitterLensUniforms;
+  };
+  private readonly photonDust: {
+    points: Points<BufferGeometry, ShaderMaterial>;
+    uniforms: PhotonDustUniforms;
+  };
+  private readonly caustics: {
+    mesh: Mesh<CircleGeometry, ShaderMaterial>;
+    uniforms: CausticsUniforms;
+  };
   private readonly emitterRingMaterial: MeshBasicMaterial;
-  private readonly emitterLensMaterial: MeshBasicMaterial;
-  private readonly laserFilamentMaterial: LineBasicMaterial;
   private readonly arcPrimaryMaterial: LineBasicMaterial;
   private readonly arcAccentMaterial: LineBasicMaterial;
 
@@ -65,83 +85,98 @@ export class HoloProjectorStage {
   private readonly disposableGeometries: BufferGeometry[] = [];
   private readonly disposableMaterials: Array<{ dispose(): void }> = [];
 
-  public constructor() {
+  public constructor(microTextures?: HardwareMicroTextures) {
     this.group.name = "holo-projector-stage";
 
-    // Materials with deliberate roughness/metalness contrast (>= 0.32 spread)
-    const mattePlinthMat = new MeshStandardMaterial({
-      color: new Color("#151e2b"),
-      roughness: 0.64,
-      metalness: 0.72,
+    // Macro-grade bead-blasted matte obsidian & lathe-turned brushed bronze PBR hardware
+    const mattePlinthMat = new MeshPhysicalMaterial({
+      color: new Color("#11100e"),
+      roughness: 0.82,
+      metalness: 0.46,
+      roughnessMap: microTextures?.beadBlastedRoughness ?? null,
+      bumpMap: microTextures?.beadBlastedBump ?? null,
+      bumpScale: 0.0045,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.58,
+      envMapIntensity: 1.15,
     });
-    const machinedCollarMat = new MeshStandardMaterial({
-      color: new Color("#556a86"),
-      roughness: 0.24,
-      metalness: 0.90,
-    });
-    const finMetalMat = new MeshStandardMaterial({
-      color: new Color("#273548"),
+    const machinedCollarMat = new MeshPhysicalMaterial({
+      color: new Color("#3c3329"),
       roughness: 0.34,
-      metalness: 0.84,
+      metalness: 0.92,
+      roughnessMap: microTextures?.brushedCollarRoughness ?? null,
+      bumpMap: microTextures?.brushedCollarBump ?? null,
+      bumpScale: 0.0032,
+      clearcoat: 0.48,
+      clearcoatRoughness: 0.18,
+      envMapIntensity: 1.45,
+    });
+    const finMetalMat = new MeshPhysicalMaterial({
+      color: new Color("#1d1a17"),
+      roughness: 0.46,
+      metalness: 0.82,
+      roughnessMap: microTextures?.linearBrushedRoughness ?? null,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.36,
+      envMapIntensity: 1.25,
     });
     const lensWellMat = new MeshStandardMaterial({
-      color: new Color("#060b14"),
-      roughness: 0.52,
-      metalness: 0.18,
+      color: new Color("#050403"),
+      roughness: 0.50,
+      metalness: 0.14,
+    });
+    const sapphireCoverMat = new MeshPhysicalMaterial({
+      color: new Color("#1a1612"),
+      roughness: 0.05,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 1.0,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      envMapIntensity: 1.85,
     });
     const tungstenNodeMat = new MeshBasicMaterial({
-      color: new Color("#e59a3c"),
+      color: new Color("#e8b666"),
     });
-    const gimbalOuterMat = new MeshStandardMaterial({
-      color: new Color("#3a4e68"),
-      roughness: 0.28,
-      metalness: 0.88,
+    const gimbalOuterMat = new MeshPhysicalMaterial({
+      color: new Color("#342d26"),
+      roughness: 0.32,
+      metalness: 0.90,
+      roughnessMap: microTextures?.linearBrushedRoughness ?? null,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.22,
+      envMapIntensity: 1.35,
     });
     const gimbalInnerMat = new MeshBasicMaterial({
-      color: new Color("#5cc4f5"),
+      color: new Color("#dfb470"),
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.36,
       blending: AdditiveBlending,
       depthWrite: false,
     });
 
     this.emitterRingMaterial = new MeshBasicMaterial({
-      color: new Color("#56c4f8"),
+      color: new Color("#e8c182"),
       transparent: true,
-      opacity: 0.92,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-
-    this.emitterLensMaterial = new MeshBasicMaterial({
-      color: new Color("#2c9ad8"),
-      transparent: true,
-      opacity: 0.34,
-      blending: AdditiveBlending,
-      depthWrite: false,
-      side: DoubleSide,
-    });
-
-    this.laserFilamentMaterial = new LineBasicMaterial({
-      color: new Color("#74d2ff"),
-      transparent: true,
-      opacity: 0.22,
+      opacity: 0.50,
       blending: AdditiveBlending,
       depthWrite: false,
     });
 
     this.arcPrimaryMaterial = new LineBasicMaterial({
-      color: new Color("#7ebce0"),
+      color: new Color("#b89564"),
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.34,
       blending: AdditiveBlending,
       depthWrite: false,
     });
 
     this.arcAccentMaterial = new LineBasicMaterial({
-      color: new Color("#e59a3c"),
+      color: new Color("#f0be6e"),
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.58,
       blending: AdditiveBlending,
       depthWrite: false,
     });
@@ -151,12 +186,11 @@ export class HoloProjectorStage {
       machinedCollarMat,
       finMetalMat,
       lensWellMat,
+      sapphireCoverMat,
       tungstenNodeMat,
       gimbalOuterMat,
       gimbalInnerMat,
       this.emitterRingMaterial,
-      this.emitterLensMaterial,
-      this.laserFilamentMaterial,
       this.arcPrimaryMaterial,
       this.arcAccentMaterial,
     );
@@ -195,23 +229,26 @@ export class HoloProjectorStage {
     collarMesh.name = "projector-aperture-collar";
     this.group.add(collarMesh);
 
-    // 3. Recessed optical well + glowing cyan lens core + primary emitter torus
-    const wellGeo = new CircleGeometry(0.84, 48);
+    // 3. Recessed optical well + custom Fresnel diffraction aperture lens + emitter rim torus
+    const wellGeo = new CircleGeometry(0.84, 64);
     wellGeo.rotateX(-Math.PI / 2);
     this.disposableGeometries.push(wellGeo);
     const wellMesh = new Mesh(wellGeo, lensWellMat);
     wellMesh.position.y = FLOOR_Y + 0.095;
     this.group.add(wellMesh);
 
-    const lensGlowGeo = new CircleGeometry(0.76, 48);
-    lensGlowGeo.rotateX(-Math.PI / 2);
-    this.disposableGeometries.push(lensGlowGeo);
-    const lensGlowMesh = new Mesh(lensGlowGeo, this.emitterLensMaterial);
-    lensGlowMesh.position.y = FLOOR_Y + 0.125;
-    lensGlowMesh.renderOrder = 1;
-    this.group.add(lensGlowMesh);
+    const lensGeo = new CircleGeometry(0.82, 64);
+    lensGeo.rotateX(-Math.PI / 2);
+    this.disposableGeometries.push(lensGeo);
+    const emitterLensBundle = createEmitterLensMaterial();
+    const lensMesh = new Mesh(lensGeo, emitterLensBundle.material);
+    lensMesh.position.y = FLOOR_Y + 0.132;
+    lensMesh.renderOrder = 2;
+    lensMesh.name = "projector-optical-diffraction-lens";
+    this.group.add(lensMesh);
+    this.emitterLens = { mesh: lensMesh, uniforms: emitterLensBundle.uniforms };
 
-    const emitterRingGeo = new TorusGeometry(0.85, 0.018, 12, 64);
+    const emitterRingGeo = new TorusGeometry(0.85, 0.015, 12, 64);
     emitterRingGeo.rotateX(Math.PI / 2);
     this.disposableGeometries.push(emitterRingGeo);
     const emitterRingMesh = new Mesh(emitterRingGeo, this.emitterRingMaterial);
@@ -219,19 +256,34 @@ export class HoloProjectorStage {
     emitterRingMesh.renderOrder = 2;
     this.group.add(emitterRingMesh);
 
-    // Concentric internal optical emitter iris rings inside the dark lens chamber
-    for (const r of [0.54, 0.30, 0.12]) {
-      const irisGeo = new TorusGeometry(r, r < 0.2 ? 0.012 : 0.007, 8, 48);
-      irisGeo.rotateX(Math.PI / 2);
-      this.disposableGeometries.push(irisGeo);
-      const irisMesh = new Mesh(
-        irisGeo,
-        r < 0.2 ? this.emitterRingMaterial : gimbalInnerMat,
-      );
-      irisMesh.position.y = FLOOR_Y + 0.138;
-      irisMesh.renderOrder = 2;
-      this.group.add(irisMesh);
-    }
+    // Subtle domed optical sapphire crystal cover catching live studio softbox highlights
+    const sapphireDomeGeo = new SphereGeometry(
+      1.95,
+      48,
+      16,
+      0,
+      TAU,
+      0,
+      Math.asin(0.83 / 1.95),
+    );
+    this.disposableGeometries.push(sapphireDomeGeo);
+    const sapphireDome = new Mesh(sapphireDomeGeo, sapphireCoverMat);
+    sapphireDome.position.y = FLOOR_Y + 0.14 - Math.sqrt(1.95 * 1.95 - 0.83 * 0.83);
+    sapphireDome.renderOrder = 3;
+    sapphireDome.name = "projector-sapphire-lens-cover";
+    this.group.add(sapphireDome);
+
+    // Animated refractive optical caustics projected tightly around the obsidian plinth on the mirror floor
+    const causticsGeo = new CircleGeometry(3.25, 72);
+    causticsGeo.rotateX(-Math.PI / 2);
+    this.disposableGeometries.push(causticsGeo);
+    const causticsBundle = createCausticsMaterial();
+    const causticsMesh = new Mesh(causticsGeo, causticsBundle.material);
+    causticsMesh.position.y = FLOOR_Y + 0.014;
+    causticsMesh.renderOrder = 1;
+    causticsMesh.name = "projector-optical-caustics";
+    this.group.add(causticsMesh);
+    this.caustics = { mesh: causticsMesh, uniforms: causticsBundle.uniforms };
 
     // 4. 12 radial machined cooling fins + 3 tungsten azimuth beacons
     const finGeo = new BoxGeometry(0.36, 0.068, 0.055);
@@ -297,63 +349,77 @@ export class HoloProjectorStage {
     innerRingMesh.renderOrder = 2;
     this.gimbalInner.add(innerRingMesh);
 
-    // 6. Layered upward volumetric projection light cone + focused optical filaments
-    const outerConeGeo = new CylinderGeometry(1.78, 0.85, 1.92, 64, 1, true);
+    // 6. Whisper-soft champagne-bronze volumetric mist cone + sparse rising gold photon dust
+    const outerConeGeo = new CylinderGeometry(1.74, 0.84, 1.88, 64, 1, true);
     this.disposableGeometries.push(outerConeGeo);
     const outerBeamBundle = createProjectorBeamMaterial({
-      beamColor: "#3eaee8",
-      accentColor: "#e59a3c",
+      beamColor: "#e4be82",
+      accentColor: "#f09c50",
     });
     const outerBeamMesh = new Mesh(outerConeGeo, outerBeamBundle.material);
-    outerBeamMesh.position.y = FLOOR_Y + 0.2 + 1.92 * 0.5;
+    outerBeamMesh.position.y = FLOOR_Y + 0.2 + 1.88 * 0.5;
     outerBeamMesh.renderOrder = 0;
     outerBeamMesh.name = "projector-volumetric-cone";
     this.group.add(outerBeamMesh);
     this.outerBeam = { mesh: outerBeamMesh, uniforms: outerBeamBundle.uniforms };
 
-    const innerConeGeo = new CylinderGeometry(0.94, 0.42, 1.56, 48, 1, true);
+    const innerConeGeo = new CylinderGeometry(0.90, 0.40, 1.50, 48, 1, true);
     this.disposableGeometries.push(innerConeGeo);
     const innerBeamBundle = createProjectorBeamMaterial({
-      beamColor: "#6ecbff",
-      accentColor: "#ffb85c",
+      beamColor: "#f2d6a4",
+      accentColor: "#f5ad64",
     });
     const innerBeamMesh = new Mesh(innerConeGeo, innerBeamBundle.material);
-    innerBeamMesh.position.y = FLOOR_Y + 0.18 + 1.56 * 0.5;
+    innerBeamMesh.position.y = FLOOR_Y + 0.18 + 1.50 * 0.5;
     innerBeamMesh.renderOrder = 0;
     innerBeamMesh.name = "projector-core-beam";
     this.group.add(innerBeamMesh);
     this.innerBeam = { mesh: innerBeamMesh, uniforms: innerBeamBundle.uniforms };
 
-    // 6 crisp upward laser emitter filaments rising from aperture perimeter toward the wing
-    const filamentPositions: number[] = [];
-    const filamentTargets = [
-      new Vector3(-0.35, -0.05, 0),
-      new Vector3(0.35, -0.05, 0),
-      new Vector3(0.05, 0.08, 1.05),
-      new Vector3(0.05, 0.08, -1.05),
-      new Vector3(-0.18, 0.02, 0.55),
-      new Vector3(-0.18, 0.02, -0.55),
-    ];
-    for (let i = 0; i < filamentTargets.length; i += 1) {
-      const a = (i / filamentTargets.length) * TAU + 0.35;
-      filamentPositions.push(
-        Math.cos(a) * 0.78,
-        FLOOR_Y + 0.19,
-        Math.sin(a) * 0.78,
-      );
-      const tgt = filamentTargets[i];
-      filamentPositions.push(tgt.x, tgt.y, tgt.z);
+    // Sparse, slow-drifting pearl & champagne photon dust inside the mist veil (100% GPU-animated)
+    const photonCount = 86;
+    const rng = mulberry32(90421);
+    const baseY = FLOOR_Y + 0.16;
+    const beamHeight = 1.68;
+    const photonPositions = new Float32Array(photonCount * 3);
+    const photonParams = new Float32Array(photonCount * 4);
+    const photonSizes = new Float32Array(photonCount);
+    const photonTints = new Float32Array(photonCount);
+
+    for (let i = 0; i < photonCount; i += 1) {
+      const angle = rng() * TAU;
+      const radialFrac = 0.16 + Math.pow(rng(), 0.72) * 0.82;
+      const phase = rng();
+      const speed = 0.055 + rng() * 0.085;
+      const r0 = (0.66 + 0.78 * phase) * radialFrac;
+
+      photonPositions[i * 3] = Math.cos(angle) * r0;
+      photonPositions[i * 3 + 1] = baseY + phase * beamHeight;
+      photonPositions[i * 3 + 2] = Math.sin(angle) * r0;
+
+      photonParams[i * 4] = angle;
+      photonParams[i * 4 + 1] = radialFrac;
+      photonParams[i * 4 + 2] = phase;
+      photonParams[i * 4 + 3] = speed;
+
+      photonSizes[i] = 0.048 + rng() * 0.072;
+      photonTints[i] = rng();
     }
-    const filamentGeo = new BufferGeometry();
-    filamentGeo.setAttribute(
-      "position",
-      new BufferAttribute(new Float32Array(filamentPositions), 3),
-    );
-    this.disposableGeometries.push(filamentGeo);
-    const filaments = new LineSegments(filamentGeo, this.laserFilamentMaterial);
-    filaments.name = "projector-laser-filaments";
-    filaments.renderOrder = 1;
-    this.group.add(filaments);
+
+    const photonGeo = new BufferGeometry();
+    photonGeo.setAttribute("position", new BufferAttribute(photonPositions, 3));
+    photonGeo.setAttribute("aParams", new BufferAttribute(photonParams, 4));
+    photonGeo.setAttribute("aSize", new BufferAttribute(photonSizes, 1));
+    photonGeo.setAttribute("aTint", new BufferAttribute(photonTints, 1));
+    this.disposableGeometries.push(photonGeo);
+
+    const photonBundle = createPhotonDustMaterial({ baseY, beamHeight });
+    const photonPoints = new Points(photonGeo, photonBundle.material);
+    photonPoints.name = "projector-photon-dust";
+    photonPoints.renderOrder = 2;
+    photonPoints.frustumCulled = false;
+    this.group.add(photonPoints);
+    this.photonDust = { points: photonPoints, uniforms: photonBundle.uniforms };
 
     // 7. Floating 3D holographic wingspan & root-chord measurement arcs
     this.chordArcGroup.name = "holo-chord-measurement-arcs";
@@ -487,34 +553,45 @@ export class HoloProjectorStage {
     stageOpacity: number;
     gimbalOuterAngle: number;
     gimbalInnerAngle: number;
+    modelOffset?: Vector3;
   }): void {
     this.gimbalOuter.rotation.y = params.gimbalOuterAngle;
     this.gimbalInner.rotation.y = params.gimbalInnerAngle;
 
     this.outerBeam.uniforms.uTime.value = params.timeSeconds;
-    this.outerBeam.uniforms.uIntensity.value = params.beamIntensity;
+    this.outerBeam.uniforms.uIntensity.value = params.beamIntensity * 0.72;
     this.outerBeam.uniforms.uBuildActive.value = params.buildActive;
 
-    this.innerBeam.uniforms.uTime.value = params.timeSeconds * 1.18;
-    this.innerBeam.uniforms.uIntensity.value = params.beamIntensity * 0.86;
+    this.innerBeam.uniforms.uTime.value = params.timeSeconds * 1.12;
+    this.innerBeam.uniforms.uIntensity.value = params.beamIntensity * 0.56;
     this.innerBeam.uniforms.uBuildActive.value = params.buildActive;
 
-    const pulse = 0.88 + 0.12 * Math.sin(params.timeSeconds * 2.6);
+    this.emitterLens.uniforms.uTime.value = params.timeSeconds;
+    this.emitterLens.uniforms.uIntensity.value =
+      Math.min(1.05, (0.72 + params.buildActive * 0.30) * params.beamIntensity);
+    this.emitterLens.uniforms.uBuildActive.value = params.buildActive;
+
+    this.photonDust.uniforms.uTime.value = params.timeSeconds;
+    this.photonDust.uniforms.uIntensity.value =
+      Math.min(0.95, params.beamIntensity * params.stageOpacity);
+    this.photonDust.uniforms.uBuildActive.value = params.buildActive;
+
+    this.caustics.uniforms.uTime.value = params.timeSeconds;
+    this.caustics.uniforms.uIntensity.value =
+      Math.min(1.15, (0.78 + params.buildActive * 0.34) * params.beamIntensity * params.stageOpacity);
+    this.caustics.uniforms.uBuildActive.value = params.buildActive;
+    if (params.modelOffset) {
+      this.caustics.uniforms.uModelOffset.value.copy(params.modelOffset);
+    }
+
+    const pulse = 0.90 + 0.10 * Math.sin(params.timeSeconds * 2.1);
     this.emitterRingMaterial.opacity = Math.min(
-      1,
-      (0.74 + params.buildActive * 0.26) * pulse,
-    );
-    this.emitterLensMaterial.opacity = Math.min(
-      0.72,
-      (0.28 + params.buildActive * 0.34) * params.beamIntensity * 0.85,
-    );
-    this.laserFilamentMaterial.opacity = Math.min(
-      0.62,
-      (0.14 + params.buildActive * 0.42) * params.stageOpacity,
+      0.78,
+      (0.42 + params.buildActive * 0.24) * pulse,
     );
 
-    this.arcPrimaryMaterial.opacity = 0.38 * params.stageOpacity;
-    this.arcAccentMaterial.opacity = 0.58 * params.stageOpacity;
+    this.arcPrimaryMaterial.opacity = 0.30 * params.stageOpacity;
+    this.arcAccentMaterial.opacity = 0.54 * params.stageOpacity;
   }
 
   public dispose(): void {
@@ -532,5 +609,8 @@ export class HoloProjectorStage {
     }
     this.outerBeam.mesh.material.dispose();
     this.innerBeam.mesh.material.dispose();
+    this.emitterLens.mesh.material.dispose();
+    this.photonDust.points.material.dispose();
+    this.caustics.mesh.material.dispose();
   }
 }

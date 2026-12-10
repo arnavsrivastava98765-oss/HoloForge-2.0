@@ -15,7 +15,6 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
   PlaneGeometry,
-  PMREMGenerator,
   PointLight,
   Points,
   PointsMaterial,
@@ -31,10 +30,10 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { PRESET_BY_ID } from "../constants";
@@ -61,10 +60,16 @@ import {
   createReticleMaterial,
   createSurfaceMaterials,
   createSymmetryPlaneMaterial,
+  OpticalCinemaShader,
   type ReticleUniforms,
   type SurfaceMaterialBundle,
 } from "./shaders";
 import { SpatialField } from "./SpatialField";
+import {
+  createHardwareMicroTextures,
+  createStudioEnvironmentMap,
+  type HardwareMicroTextures,
+} from "./StudioEnvironment";
 import { WindTunnel } from "./WindTunnel";
 import { WingHologramAnimator } from "./WingHologramAnimator";
 import { WingSkeleton } from "./WingSkeleton";
@@ -138,6 +143,7 @@ export class HoloEngine {
   private readonly composer: EffectComposer | null;
   private readonly renderPass: RenderPass | null;
   private readonly bloomPass: UnrealBloomPass | null;
+  private readonly cinemaPass: ShaderPass | null;
   private readonly outputPass: OutputPass | null;
 
   private readonly raycaster = new Raycaster();
@@ -151,12 +157,14 @@ export class HoloEngine {
   private readonly modelGroup = new Group();
   private readonly surface: SurfaceMaterialBundle;
   private readonly sculpt: SculptMesh;
+  private readonly hologramBack: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly wireframe: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly wingSkeleton: WingSkeleton;
   private readonly wingAnimator = new WingHologramAnimator();
   private readonly projectorStage: HoloProjectorStage;
   private readonly emitterLight: PointLight;
   private readonly envTarget: WebGLRenderTarget;
+  private readonly microTextures: HardwareMicroTextures;
   private readonly spatialField = new SpatialField();
   private readonly metrics = new AeroMetrics();
   private readonly aeroPhysics = new AeroPhysics();
@@ -260,7 +268,7 @@ export class HoloEngine {
     }
 
     this.scene = new Scene();
-    this.scene.fog = new FogExp2(new Color("#050608"), 0.038);
+    this.scene.fog = new FogExp2(new Color("#060709"), 0.036);
 
     this.camera = new PerspectiveCamera(43, 1, 0.05, 100);
     this.camera.position.set(4.6, 2.7, 5.1);
@@ -275,7 +283,7 @@ export class HoloEngine {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.localClippingEnabled = true;
 
     const domElement = this.renderer.domElement;
@@ -307,46 +315,59 @@ export class HoloEngine {
     if (this.isSoftwareGl) {
       this.renderPass = null;
       this.bloomPass = null;
+      this.cinemaPass = null;
       this.outputPass = null;
       this.composer = null;
     } else {
       this.renderPass = new RenderPass(this.scene, this.camera);
       this.bloomPass = new UnrealBloomPass(
         new Vector2(1, 1),
-        0.24,
         0.28,
-        0.84,
+        0.40,
+        0.80,
       );
+      this.cinemaPass = new ShaderPass(OpticalCinemaShader);
       this.outputPass = new OutputPass();
 
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(this.renderPass);
       this.composer.addPass(this.bloomPass);
+      this.composer.addPass(this.cinemaPass);
       this.composer.addPass(this.outputPass);
     }
 
-    // Procedural studio PBR reflections + warm/cool lighting for machined holo-projector hardware
-    const pmrem = new PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envTarget = pmrem.fromScene(roomEnv, 0.04);
+    // Procedural HDR studio softbox lightformer reflections + gallery lighting
+    this.envTarget = createStudioEnvironmentMap(this.renderer);
     this.scene.environment = this.envTarget.texture;
-    roomEnv.dispose();
-    pmrem.dispose();
+    this.microTextures = createHardwareMicroTextures(
+      this.renderer.capabilities.getMaxAnisotropy(),
+    );
 
-    const keyLight = new DirectionalLight("#e8f1ff", 1.85);
+    const keyLight = new DirectionalLight("#fff6ea", 2.05);
     keyLight.position.set(3.2, 5.4, 3.6);
     this.scene.add(keyLight);
 
-    const hemiLight = new HemisphereLight("#6f93bf", "#0a101a", 0.78);
+    const rimLight = new DirectionalLight("#ebd0a6", 1.24);
+    rimLight.position.set(-3.8, 3.2, -4.0);
+    this.scene.add(rimLight);
+
+    const hemiLight = new HemisphereLight("#9fb2c8", "#0a0908", 0.78);
     this.scene.add(hemiLight);
 
-    this.emitterLight = new PointLight("#4ec2f7", 2.2, 6.2, 1.8);
+    this.emitterLight = new PointLight("#f6d496", 2.2, 6.6, 1.75);
     this.emitterLight.position.set(0, -1.16, 0);
     this.scene.add(this.emitterLight);
 
     this.surface = createSurfaceMaterials();
     this.sculpt = new SculptMesh(preset, this.surface.hologram);
     this.sculpt.mesh.renderOrder = 3;
+
+    this.hologramBack = new Mesh(
+      this.sculpt.currentGeometry,
+      this.surface.hologramBack,
+    );
+    this.hologramBack.name = "holographic-inner-glass-depth";
+    this.hologramBack.renderOrder = 1;
 
     this.wireframe = new Mesh(
       this.sculpt.currentGeometry,
@@ -359,6 +380,7 @@ export class HoloEngine {
     this.wingSkeleton = new WingSkeleton(preset);
 
     this.modelGroup.name = "holoforge-model-group";
+    this.modelGroup.add(this.hologramBack);
     this.modelGroup.add(this.wingSkeleton.group);
     this.modelGroup.add(this.sculpt.mesh);
     this.sculpt.mesh.add(this.wireframe);
@@ -370,13 +392,13 @@ export class HoloEngine {
       new PlaneGeometry(14, 14),
       gridBundle.material,
     );
-    this.floor.name = "radial-holographic-grid";
+    this.floor.name = "dark-obsidian-mirror-floor";
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.position.y = -1.42;
     this.floor.renderOrder = 0;
     this.scene.add(this.floor);
 
-    this.projectorStage = new HoloProjectorStage();
+    this.projectorStage = new HoloProjectorStage(this.microTextures);
     this.scene.add(this.projectorStage.group);
 
     const symmetryBundle = createSymmetryPlaneMaterial();
@@ -393,7 +415,7 @@ export class HoloEngine {
     this.brushRing = new Mesh(
       new RingGeometry(0.82, 1, 72),
       new MeshBasicMaterial({
-        color: "#e59a3c",
+        color: "#e2b464",
         transparent: true,
         opacity: 0,
         side: DoubleSide,
@@ -503,10 +525,10 @@ export class HoloEngine {
     );
 
     const material = new PointsMaterial({
-      color: "#7c8ea6",
-      size: 0.017,
+      color: "#9ca1ab",
+      size: 0.015,
       transparent: true,
-      opacity: 0.15,
+      opacity: 0.12,
       depthWrite: false,
       blending: AdditiveBlending,
       sizeAttenuation: true,
@@ -1114,8 +1136,14 @@ export class HoloEngine {
       stageOpacity: holoState.stageOpacity,
       gimbalOuterAngle: holoState.gimbalOuterAngle,
       gimbalInnerAngle: holoState.gimbalInnerAngle,
+      modelOffset: this.aeroPhysics.position,
     });
-    this.emitterLight.intensity = 1.65 + holoState.beamIntensity * 1.15;
+    this.floorUniforms.uModelOffset.value.copy(this.aeroPhysics.position);
+    this.floorUniforms.uModelSpan.value =
+      this.specimenHalfSpan * this.currentDisplayScale;
+    this.floorUniforms.uBeamIntensity.value = holoState.beamIntensity;
+    this.floorUniforms.uWindActive.value = this.windOverlay;
+    this.emitterLight.intensity = 1.85 + holoState.beamIntensity * 1.25;
 
     if (
       (this.wind.enabled || this.aeroPhysics.position.lengthSq() > 1e-5) &&
@@ -1192,6 +1220,7 @@ export class HoloEngine {
     this.dissolve = 0;
 
     this.sculpt.loadPreset(preset);
+    this.hologramBack.geometry = this.sculpt.currentGeometry;
     this.wireframe.geometry = this.sculpt.currentGeometry;
     this.wingSkeleton.loadPreset(preset);
     this.syncSpecimenStageBounds();
@@ -1232,9 +1261,11 @@ export class HoloEngine {
 
     if (mode === "heatmap") {
       this.sculpt.setMaterial(this.surface.heatmap);
+      this.hologramBack.visible = false;
       this.wireframe.visible = false;
     } else {
       this.sculpt.setMaterial(this.surface.hologram);
+      this.hologramBack.visible = true;
       this.wireframe.visible = true;
     }
 
@@ -1598,6 +1629,7 @@ export class HoloEngine {
     this.projectorStage.dispose();
 
     this.surface.hologram.dispose();
+    this.surface.hologramBack.dispose();
     this.surface.heatmap.dispose();
     this.surface.wireframe.dispose();
 
@@ -1620,7 +1652,9 @@ export class HoloEngine {
 
     this.windTunnel.dispose();
     this.envTarget.dispose();
+    this.microTextures.dispose();
 
+    this.cinemaPass?.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
 
