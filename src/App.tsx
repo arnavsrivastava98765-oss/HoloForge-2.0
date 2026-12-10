@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { Eye } from "lucide-react";
+import { AlertTriangle, Eye } from "lucide-react";
 import { BiometricPip } from "./components/BiometricPip";
 import { BottomBar } from "./components/BottomBar";
 import { ControlWing } from "./components/ControlWing";
@@ -141,6 +141,16 @@ export function App() {
                     <h1 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-[#F1F5F9]/92">
                       <KineticDecode text={presetMeta.name} />
                     </h1>
+                    {state.wind.enabled && state.dynamics.flutterWarning && (
+                      <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-[0.08em] text-[#FCA5A5] uppercase">
+                        <AlertTriangle className="h-3 w-3 text-[#E05252]" />
+                        <span>
+                          {state.metrics.stabilityGrade} ·{" "}
+                          {state.dynamics.vibrationG.toFixed(2)} g ·{" "}
+                          {state.dynamics.dragDisplacementMm.toFixed(0)} mm pushback
+                        </span>
+                      </div>
+                    )}
                   </motion.div>
                 )}
             </AnimatePresence>
@@ -253,6 +263,7 @@ export function App() {
             <TelemetryWing
               preset={state.preset}
               metrics={state.metrics}
+              dynamics={state.dynamics}
               sparkline={state.sparkline}
               brushHit={state.brushHit}
               visualMode={state.visualMode}

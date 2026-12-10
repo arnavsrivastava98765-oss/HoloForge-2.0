@@ -2,7 +2,7 @@ import { BufferGeometry, Vector3 } from "three";
 import {
   PLA_DENSITY_GRAMS_PER_CM3,
 } from "../constants";
-import type { AeroMetricsSnapshot, FlowRegime } from "../types";
+import type { AeroMetricsSnapshot, FlowRegime, StabilityGrade } from "../types";
 import { clamp, safeNumber } from "../utils/math";
 
 /**
@@ -37,6 +37,14 @@ export function classifyFlowRegime(turbulenceIndex: number): FlowRegime {
   if (turbulenceIndex < 52) return "Transitional";
   if (turbulenceIndex < 74) return "Turbulent";
   return "Separated";
+}
+
+export function classifyStabilityGrade(stabilityScore: number): StabilityGrade {
+  if (stabilityScore >= 80) return "Rock Solid";
+  if (stabilityScore >= 62) return "Steady";
+  if (stabilityScore >= 45) return "Minor Buffet";
+  if (stabilityScore >= 26) return "Unstable";
+  return "Critical Flutter";
 }
 
 export class AeroMetrics {
@@ -226,6 +234,21 @@ export class AeroMetrics {
     const dragForceNewtons =
       0.5 * AIR_DENSITY_KG_M3 * velocityMs * velocityMs * dragCoefficient * frontalAreaM2;
 
+    // Aerodynamic stability score (0-100) combining wake separation, drag load, AoA stall, and L/D efficiency
+    const turbulencePenalty = turbulenceIndex * 0.56;
+    const dragPenalty = clamp((dragCoefficient - 0.35) / 1.15, 0, 1) * 18;
+    const forceLoadPenalty = clamp(dragForceNewtons / 68, 0, 1) * 18;
+    const aoaPenalty = clamp((Math.abs(angleOfAttackDeg) - 6) / 14, 0, 1) * 12;
+    const liftBonus = clamp(liftToDragRatio / 10, 0, 1) * 6;
+    const stabilityScore = Math.round(
+      clamp(
+        100 - turbulencePenalty - dragPenalty - forceLoadPenalty - aoaPenalty + liftBonus,
+        6,
+        99,
+      ),
+    );
+    const stabilityGrade = classifyStabilityGrade(stabilityScore);
+
     const massGrams =
       volumeCm3 * PRINT_MATERIAL_FACTOR * PLA_DENSITY_GRAMS_PER_CM3;
 
@@ -251,6 +274,8 @@ export class AeroMetrics {
       flowRegime,
       dragForceNewtons: safeNumber(dragForceNewtons, 0),
       wakeIntensity: safeNumber(wakeIntensity, 0.1),
+      stabilityScore,
+      stabilityGrade,
       sampledAt: performance.now(),
     };
 
@@ -281,6 +306,8 @@ export class AeroMetrics {
       flowRegime: "Laminar",
       dragForceNewtons: 0,
       wakeIntensity: 0,
+      stabilityScore: 100,
+      stabilityGrade: "Rock Solid",
       sampledAt: performance.now(),
     };
     this.last = snapshot;

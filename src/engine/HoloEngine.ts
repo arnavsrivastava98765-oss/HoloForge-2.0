@@ -32,6 +32,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { PRESET_BY_ID } from "../constants";
 import type {
+  AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
   BrushHit,
   BrushSettings,
@@ -45,6 +46,7 @@ import type {
 import { downloadArrayBuffer, sanitiseFilename } from "../utils/download";
 import { clamp, damp, mulberry32 } from "../utils/math";
 import { AeroMetrics } from "./AeroMetrics";
+import { AeroPhysics } from "./AeroPhysics";
 import { SculptMesh } from "./SculptMesh";
 import {
   createFloorGridMaterial,
@@ -59,6 +61,7 @@ import { WindTunnel } from "./WindTunnel";
 
 export interface HoloEngineCallbacks extends Partial<EngineCallbacks> {
   onFps?: (fps: number) => void;
+  onDynamics?: (dynamics: AeroDynamicsSnapshot) => void;
   onOptimizeProgress?: (progress: number, running: boolean) => void;
   onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
   onRendererStatus?: (
@@ -141,6 +144,7 @@ export class HoloEngine {
   private readonly wireframe: Mesh<BufferGeometry, MeshBasicMaterial>;
   private readonly spatialField = new SpatialField();
   private readonly metrics = new AeroMetrics();
+  private readonly aeroPhysics = new AeroPhysics();
   private readonly windTunnel: WindTunnel;
 
   private readonly floor: Mesh<PlaneGeometry, ShaderMaterial>;
@@ -180,6 +184,11 @@ export class HoloEngine {
   private fpsFrames = 0;
   private fpsElapsed = 0;
   private lastMetricRefresh = 0;
+  private lastDynamicsEmit = 0;
+  private readonly reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   private dissolve = 0;
   private symmetryOpacity = 0;
   private windOverlay = 0;
@@ -218,6 +227,7 @@ export class HoloEngine {
       onContextLost: callbacks.onContextLost ?? NOOP,
       onContextRestored: callbacks.onContextRestored ?? NOOP,
       onFps: callbacks.onFps ?? NOOP,
+      onDynamics: callbacks.onDynamics ?? NOOP,
       onOptimizeProgress: callbacks.onOptimizeProgress ?? NOOP,
       onHistoryChange: callbacks.onHistoryChange ?? NOOP,
       onRendererStatus: callbacks.onRendererStatus ?? NOOP,
@@ -966,6 +976,33 @@ export class HoloEngine {
     );
     this.surface.uniforms.uWindOverlay.value = this.windOverlay;
 
+    this.aeroPhysics.update({
+      deltaSeconds,
+      timeSeconds,
+      enabled: this.wind.enabled,
+      sculpting: this.pointerSculpting || this.externalStroke,
+      speedKmh: this.wind.speedKmh,
+      angleOfAttackDeg: this.wind.angleOfAttackDeg,
+      windDirection: this.windDirection,
+      dragCoefficient: this.currentMetrics.dragCoefficient,
+      liftToDragRatio: this.currentMetrics.liftToDragRatio,
+      dragForceNewtons: this.currentMetrics.dragForceNewtons,
+      turbulenceIndex: this.currentMetrics.turbulenceIndex,
+      stabilityScore: this.currentMetrics.stabilityScore,
+      reducedMotion: this.reducedMotion,
+    });
+
+    this.modelGroup.position.copy(this.aeroPhysics.position);
+    this.modelGroup.rotation.copy(this.aeroPhysics.rotation);
+
+    if (
+      (this.wind.enabled || this.aeroPhysics.position.lengthSq() > 1e-5) &&
+      timeMs - this.lastDynamicsEmit >= 60
+    ) {
+      this.lastDynamicsEmit = timeMs;
+      this.callbacks.onDynamics(this.aeroPhysics.getSnapshot());
+    }
+
     this.windTunnel.update({
       deltaSeconds,
       timeSeconds,
@@ -979,6 +1016,7 @@ export class HoloEngine {
       dragCoefficient: this.currentMetrics.dragCoefficient,
       liftToDragRatio: this.currentMetrics.liftToDragRatio,
       field: this.spatialField,
+      modelOffset: this.aeroPhysics.position,
     });
 
     this.surface.uniforms.uWindStrength.value =
@@ -1039,11 +1077,13 @@ export class HoloEngine {
     this.pendingOrbitPhi = 0;
     this.pendingZoomScale = 1;
     this.modelGroup.scale.setScalar(1);
+    this.aeroPhysics.softenImpulse();
     this.spatialField.build(this.sculpt.currentGeometry);
     this.metrics.reset();
 
     this.updateSlicerHeight();
     this.refreshMetrics(true);
+    this.callbacks.onDynamics(this.aeroPhysics.getSnapshot());
     this.emitHistoryState();
     this.callbacks.onGeometryChanged();
   }
@@ -1094,6 +1134,7 @@ export class HoloEngine {
     );
 
     this.refreshMetrics(true);
+    this.callbacks.onDynamics(this.aeroPhysics.getSnapshot());
   }
 
   public setSlicer(settings: SlicerSettings): void {

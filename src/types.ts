@@ -19,6 +19,13 @@ export type SmokeRakeMode = "vertical" | "grid" | "wingtip";
 
 export type FlowRegime = "Laminar" | "Transitional" | "Turbulent" | "Separated";
 
+export type StabilityGrade =
+  | "Rock Solid"
+  | "Steady"
+  | "Minor Buffet"
+  | "Unstable"
+  | "Critical Flutter";
+
 export interface BrushSettings {
   tool: SculptTool;
   radius: number;
@@ -59,7 +66,19 @@ export interface AeroMetricsSnapshot {
   flowRegime: FlowRegime;
   dragForceNewtons: number;
   wakeIntensity: number;
+  stabilityScore: number;
+  stabilityGrade: StabilityGrade;
   sampledAt: number;
+}
+
+export interface AeroDynamicsSnapshot {
+  dragDisplacementMm: number;
+  vibrationG: number;
+  pitchDeg: number;
+  rollDeg: number;
+  flutterWarning: boolean;
+  autoSteadyActive: boolean;
+  shakeHistory: readonly number[];
 }
 
 export interface BrushHit {

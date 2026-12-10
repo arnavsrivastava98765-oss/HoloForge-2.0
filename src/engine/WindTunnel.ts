@@ -47,6 +47,7 @@ export interface WindUpdate {
   dragCoefficient: number;
   liftToDragRatio: number;
   field: SpatialField;
+  modelOffset?: Vector3;
 }
 
 interface RibbonBatch {
@@ -438,11 +439,15 @@ export class WindTunnel {
     const { positions, tangents, states, widths, count, segments } = batch;
     const field = input.field;
 
-    const minY = field.tightMin.y;
-    const maxY = field.tightMax.y;
-    const minZ = field.tightMin.z;
-    const maxZ = field.tightMax.z;
-    const trailingX = field.tightMax.x;
+    const ox = input.modelOffset?.x ?? 0;
+    const oy = input.modelOffset?.y ?? 0;
+    const oz = input.modelOffset?.z ?? 0;
+
+    const minY = field.tightMin.y + oy;
+    const maxY = field.tightMax.y + oy;
+    const minZ = field.tightMin.z + oz;
+    const maxZ = field.tightMax.z + oz;
+    const trailingX = field.tightMax.x + ox;
     const centerY = (minY + maxY) * 0.5;
     const centerZ = (minZ + maxZ) * 0.5;
     const halfHeight = Math.max(0.45, (maxY - minY) * 0.5);
@@ -519,7 +524,7 @@ export class WindTunnel {
         const y = this.spineCurr.y;
         const z = this.spineCurr.z;
 
-        const dist = field.sampleDistance(x, y, z);
+        const dist = field.sampleDistance(x - ox, y - oy, z - oz);
         const proximity = clamp01(1 - dist / DEFLECT_RANGE);
 
         let localSuction = 0.12 + speedNorm * 0.14;
@@ -527,7 +532,7 @@ export class WindTunnel {
         let localTurb = wakeAccum;
 
         if (proximity > 0.002 && field.isBuilt) {
-          field.sampleGradient(x, y, z, this.gradient);
+          field.sampleGradient(x - ox, y - oy, z - oz, this.gradient);
           const impact = Math.max(0, -this.spineDir.dot(this.gradient));
 
           // Project incoming wind tangentially across the sculpted surface
@@ -683,10 +688,14 @@ export class WindTunnel {
     const { positions, tangents, states, widths, count, segments } = batch;
     const field = input.field;
 
-    const tipLeftZ = field.tightMin.z;
-    const tipRightZ = field.tightMax.z;
-    const centerY = (field.tightMin.y + field.tightMax.y) * 0.5;
-    const anchorX = field.tightMax.x * 0.42;
+    const ox = input.modelOffset?.x ?? 0;
+    const oy = input.modelOffset?.y ?? 0;
+    const oz = input.modelOffset?.z ?? 0;
+
+    const tipLeftZ = field.tightMin.z + oz;
+    const tipRightZ = field.tightMax.z + oz;
+    const centerY = (field.tightMin.y + field.tightMax.y) * 0.5 + oy;
+    const anchorX = field.tightMax.x * 0.42 + ox;
 
     const wakeIntensity = clamp(input.wakeIntensity, 0.12, 1);
     const liftFactor = clamp(input.liftToDragRatio / 6.0, 0.22, 1);
@@ -802,9 +811,13 @@ export class WindTunnel {
     const deltaMovement = deltaSeconds * worldSpeed;
     const wakeIntensity = clamp(input.wakeIntensity, 0.12, 1);
 
-    const trailingX = input.field.tightMax.x * 0.65;
-    const centerY = (input.field.tightMin.y + input.field.tightMax.y) * 0.5;
-    const centerZ = (input.field.tightMin.z + input.field.tightMax.z) * 0.5;
+    const ox = input.modelOffset?.x ?? 0;
+    const oy = input.modelOffset?.y ?? 0;
+    const oz = input.modelOffset?.z ?? 0;
+
+    const trailingX = input.field.tightMax.x * 0.65 + ox;
+    const centerY = (input.field.tightMin.y + input.field.tightMax.y) * 0.5 + oy;
+    const centerZ = (input.field.tightMin.z + input.field.tightMax.z) * 0.5 + oz;
     const wakeRadiusSq = Math.max(
       1.8,
       Math.pow((input.field.tightMax.z - input.field.tightMin.z) * 0.72, 2),
@@ -828,14 +841,14 @@ export class WindTunnel {
         velocities[i3 + 2],
       );
 
-      const distance = input.field.sampleDistance(x, y, z);
+      const distance = input.field.sampleDistance(x - ox, y - oy, z - oz);
       const proximity = clamp01(1 - distance / DEFLECT_RANGE);
 
       let pressureTarget = 0.08 + speedNorm * 0.1;
       let localAcceleration = 1;
 
       if (proximity > 0.001 && input.field.isBuilt) {
-        input.field.sampleGradient(x, y, z, this.gradient);
+        input.field.sampleGradient(x - ox, y - oy, z - oz, this.gradient);
 
         const velLen = this.velocity.length() || 1;
         const incoming = Math.max(

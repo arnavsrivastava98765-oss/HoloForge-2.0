@@ -1,15 +1,18 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Activity } from "lucide-react";
+import { Activity, AlertTriangle } from "lucide-react";
 import { PRESET_BY_ID } from "../constants";
 import type {
+  AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
   BrushHit,
   FlowRegime,
   PresetId,
+  StabilityGrade,
   VisualMode,
 } from "../types";
 import { formatCompact, formatDuration } from "../utils/math";
 import { DragSparkline } from "./DragSparkline";
+import { StabilityWaveform } from "./StabilityWaveform";
 import {
   KineticDecode,
   RollingMetric,
@@ -21,6 +24,7 @@ import {
 interface TelemetryWingProps {
   preset: PresetId;
   metrics: AeroMetricsSnapshot;
+  dynamics: AeroDynamicsSnapshot;
   sparkline: readonly number[];
   brushHit: BrushHit | null;
   visualMode: VisualMode;
@@ -35,9 +39,18 @@ const REGIME_COLOR: Record<FlowRegime, string> = {
   Separated: "text-[#E05252]",
 };
 
+const STABILITY_COLOR: Record<StabilityGrade, string> = {
+  "Rock Solid": "text-[#3EC98A]",
+  Steady: "text-[#67B7E1]",
+  "Minor Buffet": "text-[#E59A3C]",
+  Unstable: "text-[#E05252]",
+  "Critical Flutter": "text-[#F43F5E]",
+};
+
 export function TelemetryWing({
   preset,
   metrics,
+  dynamics,
   sparkline,
   brushHit,
   visualMode,
@@ -113,7 +126,7 @@ export function TelemetryWing({
           <DragSparkline values={sparkline} />
         </div>
 
-        {/* Live Turbulence & Drag Force Readout — Revealed When Wind Tunnel Is Active */}
+        {/* Live Structural Stability, Shake Waveform & Turbulence — Revealed When Wind Tunnel Is Active */}
         <AnimatePresence initial={false}>
           {windEnabled && (
             <motion.div
@@ -124,59 +137,115 @@ export function TelemetryWing({
               className="overflow-hidden"
             >
               <div className="space-y-2.5 border-t border-white/[0.07] pt-3">
+                {/* Structural Stability Score & Grade */}
                 <div className="flex items-baseline justify-between gap-2">
                   <div>
                     <div className="font-sans text-[10px] font-medium uppercase tracking-[0.09em] text-[#7A8599]">
-                      Turbulence
+                      Stability
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[18px] leading-none font-semibold text-[#F1F5F9] tabular-nums">
-                      <RollingMetric value={metrics.turbulenceIndex} decimals={0} />
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[20px] leading-none font-semibold text-[#F1F5F9] tabular-nums">
+                      <RollingMetric value={metrics.stabilityScore} decimals={0} />
                       <span className="text-[10px] font-normal text-[#7A8599]">%</span>
                     </div>
                   </div>
 
                   <div className="text-right">
                     <div className="font-sans text-[10px] font-medium uppercase tracking-[0.09em] text-[#7A8599]">
-                      Flow Regime
+                      Aero Status
                     </div>
                     <div
-                      className={`mt-0.5 font-mono text-[12px] font-semibold tracking-tight ${REGIME_COLOR[metrics.flowRegime]}`}
+                      className={`mt-0.5 font-mono text-[11.5px] font-semibold tracking-tight whitespace-nowrap ${STABILITY_COLOR[metrics.stabilityGrade]}`}
+                    >
+                      {metrics.stabilityGrade}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Scrolling Vibration & Flutter Waveform */}
+                <StabilityWaveform
+                  samples={dynamics.shakeHistory}
+                  grade={metrics.stabilityGrade}
+                  vibrationG={dynamics.vibrationG}
+                  displacementMm={dynamics.dragDisplacementMm}
+                  autoSteadyActive={dynamics.autoSteadyActive}
+                />
+
+                {/* Conditional Structural Flutter Alert */}
+                <AnimatePresence initial={false}>
+                  {dynamics.flutterWarning && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -2 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -2 }}
+                      transition={{ duration: 0.18, ease: STUDIO_EASE }}
+                      role="status"
+                      className="flex items-center gap-2 rounded-lg border border-[#E05252]/40 bg-[#E05252]/10 px-2.5 py-1.5 text-[#FCA5A5]"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E05252]" />
+                      <div className="min-w-0 font-sans text-[10px] leading-tight">
+                        <span className="font-semibold text-[#FECACA]">
+                          {metrics.stabilityGrade === "Critical Flutter"
+                            ? "Critical Flutter"
+                            : "High Drag Buffet"}
+                        </span>
+                        <span className="mx-1 text-[#E05252]/70">·</span>
+                        <span className="text-[#FCA5A5]/90">
+                          Streamline nose or lower speed
+                        </span>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Turbulence & Drag Force Summary */}
+                <div className="space-y-2 border-t border-white/[0.07] pt-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+                        Turbulence
+                      </span>
+                      <span className="font-mono text-[12px] font-semibold text-[#F1F5F9] tabular-nums">
+                        <RollingMetric value={metrics.turbulenceIndex} decimals={0} />%
+                      </span>
+                    </div>
+                    <span
+                      className={`font-mono text-[11px] font-semibold tracking-tight ${REGIME_COLOR[metrics.flowRegime]}`}
                     >
                       {metrics.flowRegime}
-                    </div>
+                    </span>
                   </div>
-                </div>
 
-                {/* Calibrated Turbulence Gauge */}
-                <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                  <motion.div
-                    className="h-full w-full origin-left rounded-full"
-                    animate={{ scaleX: turbulenceScale }}
-                    transition={{ duration: 0.3, ease: STUDIO_EASE }}
-                    style={{
-                      background:
-                        "linear-gradient(90deg, #67B7E1 0%, #3EC98A 32%, #E59A3C 68%, #E05252 100%)",
-                    }}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 border-t border-white/[0.07] pt-2">
-                  <div className="border-r border-white/[0.07] pr-2.5">
-                    <div className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
-                      Drag Force
-                    </div>
-                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[13px] font-semibold text-[#F1F5F9] tabular-nums">
-                      <RollingMetric value={metrics.dragForceNewtons} decimals={2} />
-                      <span className="text-[10px] font-normal text-[#7A8599]">N</span>
-                    </div>
+                  {/* Calibrated Turbulence Gauge */}
+                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                    <motion.div
+                      className="h-full w-full origin-left rounded-full"
+                      animate={{ scaleX: turbulenceScale }}
+                      transition={{ duration: 0.3, ease: STUDIO_EASE }}
+                      style={{
+                        background:
+                          "linear-gradient(90deg, #67B7E1 0%, #3EC98A 32%, #E59A3C 68%, #E05252 100%)",
+                      }}
+                    />
                   </div>
-                  <div className="pl-3">
-                    <div className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
-                      Wake Shear
+
+                  <div className="grid grid-cols-2 border-t border-white/[0.07] pt-2">
+                    <div className="border-r border-white/[0.07] pr-2.5">
+                      <div className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+                        Drag Force
+                      </div>
+                      <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[12.5px] font-semibold text-[#F1F5F9] tabular-nums">
+                        <RollingMetric value={metrics.dragForceNewtons} decimals={2} />
+                        <span className="text-[10px] font-normal text-[#7A8599]">N</span>
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[13px] font-semibold text-[#DCE6F2] tabular-nums">
-                      <RollingMetric value={metrics.wakeIntensity * 100} decimals={0} />
-                      <span className="text-[10px] font-normal text-[#7A8599]">%</span>
+                    <div className="pl-3">
+                      <div className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+                        Wake Shear
+                      </div>
+                      <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[12.5px] font-semibold text-[#DCE6F2] tabular-nums">
+                        <RollingMetric value={metrics.wakeIntensity * 100} decimals={0} />
+                        <span className="text-[10px] font-normal text-[#7A8599]">%</span>
+                      </div>
                     </div>
                   </div>
                 </div>

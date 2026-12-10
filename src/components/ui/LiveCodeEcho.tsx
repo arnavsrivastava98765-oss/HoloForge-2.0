@@ -150,7 +150,7 @@ export function LiveCodeEcho({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -4 }}
           transition={{ duration: 0.18, ease: STUDIO_EASE }}
-          className="pointer-events-none fixed top-[118px] inset-x-0 z-10 hidden md:flex justify-center px-4"
+          className="pointer-events-none fixed top-[132px] inset-x-0 z-10 hidden md:flex justify-center px-4"
         >
           <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#090B0F]/92 px-2.5 py-1 shadow-[0_12px_28px_-12px_rgba(0,0,0,0.9)]">
             <span className="font-mono text-[10px] font-semibold text-[#E59A3C]">

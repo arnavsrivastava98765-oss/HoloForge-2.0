@@ -3,6 +3,7 @@ import { AudioEngine } from "../audio/AudioEngine";
 import { PRESETS, PRESET_BY_ID } from "../constants";
 import { HoloEngine } from "../engine/HoloEngine";
 import type {
+  AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
   BrushHit,
   BrushSettings,
@@ -64,7 +65,19 @@ const INITIAL_METRICS: AeroMetricsSnapshot = {
   flowRegime: "Laminar",
   dragForceNewtons: 0,
   wakeIntensity: 0,
+  stabilityScore: 100,
+  stabilityGrade: "Rock Solid",
   sampledAt: 0,
+};
+
+const INITIAL_DYNAMICS: AeroDynamicsSnapshot = {
+  dragDisplacementMm: 0,
+  vibrationG: 0,
+  pitchDeg: 0,
+  rollDeg: 0,
+  flutterWarning: false,
+  autoSteadyActive: false,
+  shakeHistory: [],
 };
 
 const INITIAL_READOUT: GestureReadout = {
@@ -84,6 +97,7 @@ export interface HoloForgeState {
   wind: WindSettings;
   slicer: SlicerSettings;
   metrics: AeroMetricsSnapshot;
+  dynamics: AeroDynamicsSnapshot;
   sparkline: number[];
   brushHit: BrushHit | null;
   fps: number;
@@ -131,6 +145,8 @@ export function useHoloForge() {
   const [slicer, setSlicerState] = useState<SlicerSettings>(INITIAL_SLICER);
 
   const [metrics, setMetrics] = useState<AeroMetricsSnapshot>(INITIAL_METRICS);
+  const [dynamics, setDynamics] =
+    useState<AeroDynamicsSnapshot>(INITIAL_DYNAMICS);
   const [sparkline, setSparkline] = useState<number[]>([]);
   const [brushHit, setBrushHit] = useState<BrushHit | null>(null);
   const [fps, setFps] = useState<number>(60);
@@ -571,6 +587,7 @@ export function useHoloForge() {
       },
       onBrushHit: (hit) => setBrushHit(hit),
       onFps: (nextFps) => setFps(nextFps),
+      onDynamics: (nextDynamics) => setDynamics(nextDynamics),
       onHistoryChange: (undoAvailable, redoAvailable) => {
         setCanUndo(undoAvailable);
         setCanRedo(redoAvailable);
@@ -874,6 +891,7 @@ export function useHoloForge() {
     wind,
     slicer,
     metrics,
+    dynamics,
     sparkline,
     brushHit,
     fps,
