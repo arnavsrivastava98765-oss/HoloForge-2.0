@@ -14,6 +14,8 @@ export class SpatialField {
   public readonly resolution: number;
   public readonly min = new Vector3();
   public readonly max = new Vector3();
+  public readonly tightMin = new Vector3(-1, -0.4, -1);
+  public readonly tightMax = new Vector3(1, 0.4, 1);
   public readonly cellSize = new Vector3();
 
   private readonly distances: Float32Array;
@@ -60,6 +62,9 @@ export class SpatialField {
       this.built = false;
       return;
     }
+
+    this.tightMin.copy(bounds.min);
+    this.tightMax.copy(bounds.max);
 
     bounds.expandByScalar(padding);
     this.min.copy(bounds.min);

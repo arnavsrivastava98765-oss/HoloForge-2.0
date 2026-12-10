@@ -413,6 +413,117 @@ export function ControlWing({
                 ariaLabel="Angle of Attack"
               />
             </div>
+
+            <AnimatePresence initial={false}>
+              {wind.enabled && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0, y: -4 }}
+                  animate={{ opacity: 1, height: "auto", y: 0 }}
+                  exit={{ opacity: 0, height: 0, y: -4 }}
+                  transition={{ duration: 0.24, ease: STUDIO_EASE }}
+                  className="overflow-hidden"
+                >
+                  <div className="space-y-2.5 border-t border-white/[0.07] pt-2.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-sans font-semibold uppercase tracking-[0.1em] text-[#7A8599]">
+                        Smoke Rake
+                      </span>
+                      <span className="font-mono text-[#67B7E1]">
+                        {wind.rakeMode === "vertical"
+                          ? "Chord Sheet"
+                          : wind.rakeMode === "grid"
+                            ? "Full Matrix"
+                            : "Tip Vortices"}
+                      </span>
+                    </div>
+
+                    <LayoutGroup id="wind-rake-mode">
+                      <div
+                        className="grid grid-cols-3 gap-1 rounded-xl p-1 titanium-recess"
+                        role="group"
+                        aria-label="Smoke Rake Pattern"
+                      >
+                        {(
+                          [
+                            { id: "vertical", label: "Vertical" },
+                            { id: "grid", label: "Grid" },
+                            { id: "wingtip", label: "Wingtip" },
+                          ] as const
+                        ).map((mode) => {
+                          const active = wind.rakeMode === mode.id;
+                          return (
+                            <motion.button
+                              key={mode.id}
+                              type="button"
+                              whileTap={{ scale: 0.96 }}
+                              onClick={() => onUpdateWind({ rakeMode: mode.id })}
+                              className={`relative rounded-[8px] py-1 font-sans text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                                active
+                                  ? "text-[#F2F5FA]"
+                                  : "text-[#8A97AA] hover:text-[#DCE6F2]"
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="wind-rake-pill"
+                                  transition={STUDIO_SPRING}
+                                  className="absolute inset-0 rounded-[8px] titanium-carriage"
+                                >
+                                  <span className="absolute inset-x-2.5 top-0 h-[1.5px] rounded-full bg-[#3EC98A]" />
+                                </motion.span>
+                              )}
+                              <span className="relative z-10">{mode.label}</span>
+                            </motion.button>
+                          );
+                        })}
+                      </div>
+                    </LayoutGroup>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-[11px]">
+                        <span className="font-sans font-medium text-[#9AA6B8]">
+                          Rake Sweep
+                        </span>
+                        <span className="font-mono text-[11px] font-medium text-[#F2F5FA] tabular-nums">
+                          {Math.abs(wind.rakeOffset) < 0.02
+                            ? "Center"
+                            : `${wind.rakeOffset > 0 ? "+" : ""}${Math.round(wind.rakeOffset * 100)}%`}
+                        </span>
+                      </div>
+                      <StudioSlider
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        value={wind.rakeOffset}
+                        onChange={(v) => onUpdateWind({ rakeOffset: v })}
+                        ariaLabel="Smoke Rake Sweep"
+                        accentColor="rgba(103, 183, 225, 0.9)"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-[11px]">
+                        <span className="font-sans font-medium text-[#9AA6B8]">
+                          Smoke Density
+                        </span>
+                        <span className="font-mono text-[11px] font-medium text-[#F2F5FA] tabular-nums">
+                          {Math.round(wind.smokeDensity * 100)}%
+                        </span>
+                      </div>
+                      <StudioSlider
+                        min={0.3}
+                        max={1}
+                        step={0.05}
+                        value={wind.smokeDensity}
+                        onChange={(v) => onUpdateWind({ smokeDensity: v })}
+                        ariaLabel="Smoke Density"
+                        accentColor="rgba(62, 201, 138, 0.9)"
+                      />
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </section>
 

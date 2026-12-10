@@ -1,9 +1,8 @@
 import { BufferGeometry, Vector3 } from "three";
 import {
   PLA_DENSITY_GRAMS_PER_CM3,
-  SCENE_UNITS_TO_CM,
 } from "../constants";
-import type { AeroMetricsSnapshot } from "../types";
+import type { AeroMetricsSnapshot, FlowRegime } from "../types";
 import { clamp, safeNumber } from "../utils/math";
 
 /**
@@ -19,11 +18,25 @@ const PRINT_THROUGHPUT_CM3_PER_HOUR = 11;
 /** Reference dynamic pressure normalisation so Cd lands in a readable range. */
 const CD_NORMALISATION = 2.0;
 
+/** Standard sea-level air density in kg/m³ for drag force calculation. */
+const AIR_DENSITY_KG_M3 = 1.225;
+
 export interface AeroInput {
   geometry: BufferGeometry;
   windDirection: Vector3;
   /** Real-world width in millimetres for the active preset. */
   realWidthMm: number;
+  /** Airflow velocity in km/h (used for drag force & Reynolds turbulence scaling). */
+  speedKmh?: number;
+  /** Angle of attack in degrees (used for stall separation turbulence). */
+  angleOfAttackDeg?: number;
+}
+
+export function classifyFlowRegime(turbulenceIndex: number): FlowRegime {
+  if (turbulenceIndex < 28) return "Laminar";
+  if (turbulenceIndex < 52) return "Transitional";
+  if (turbulenceIndex < 74) return "Turbulent";
+  return "Separated";
 }
 
 export class AeroMetrics {
@@ -56,11 +69,16 @@ export class AeroMetrics {
   }
 
   /**
-   * Integrates drag, lift, frontal area and signed volume over every triangle
-   * of the live geometry. No random values anywhere.
+   * Integrates drag, lift, separation turbulence, frontal area and signed volume
+   * over every triangle of the live geometry. No random values anywhere.
    */
   public compute(input: AeroInput): AeroMetricsSnapshot {
-    const { geometry, realWidthMm } = input;
+    const {
+      geometry,
+      realWidthMm,
+      speedKmh = 120,
+      angleOfAttackDeg = 3,
+    } = input;
 
     const positionAttribute = geometry.getAttribute("position");
     const index = geometry.getIndex();
@@ -89,6 +107,8 @@ export class AeroMetrics {
     let frontalArea = 0;
     let dragIntegral = 0;
     let liftIntegral = 0;
+    let separationIntegral = 0;
+    let bluffStagnationIntegral = 0;
     let totalArea = 0;
 
     let minX = Infinity;
@@ -136,6 +156,12 @@ export class AeroMetrics {
         frontalArea += projected;
         // Pressure drag scales with the square of the incidence angle.
         dragIntegral += projected * incidence;
+        if (incidence > 0.58) {
+          bluffStagnationIntegral += area * (incidence - 0.58);
+        }
+      } else if (incidence < -0.32) {
+        // Steep leeward faces drive boundary-layer flow separation & wake eddies.
+        separationIntegral += area * (-incidence - 0.32);
       }
 
       // Lift from the pressure differential projected onto the lift axis.
@@ -176,6 +202,30 @@ export class AeroMetrics {
       42,
     );
 
+    // Deterministic fluid turbulence & separation model driven directly by geometry
+    const separationRatio = clamp(separationIntegral / totalArea, 0, 1);
+    const bluffRatio = clamp(bluffStagnationIntegral / totalArea, 0, 1);
+    const cdFactor = clamp((dragCoefficient - 0.22) / 1.05, 0, 1);
+    const aoaStall = clamp((Math.abs(angleOfAttackDeg) - 5) / 15, 0, 1);
+    const speedNorm = clamp((speedKmh - 20) / 280, 0, 1);
+
+    const rawTurbulence =
+      cdFactor * 0.42 +
+      separationRatio * 1.45 +
+      bluffRatio * 1.15 +
+      aoaStall * 0.22 +
+      speedNorm * 0.12;
+
+    const turbulenceIndex = Math.round(clamp(rawTurbulence * 100, 6, 98));
+    const flowRegime = classifyFlowRegime(turbulenceIndex);
+    const wakeIntensity = clamp(turbulenceIndex / 100, 0.1, 1);
+
+    // Physical aerodynamic drag force: F_d = 0.5 * rho * v^2 * Cd * A
+    const velocityMs = Math.max(0, speedKmh) / 3.6;
+    const frontalAreaM2 = frontalAreaCm2 / 10000;
+    const dragForceNewtons =
+      0.5 * AIR_DENSITY_KG_M3 * velocityMs * velocityMs * dragCoefficient * frontalAreaM2;
+
     const massGrams =
       volumeCm3 * PRINT_MATERIAL_FACTOR * PLA_DENSITY_GRAMS_PER_CM3;
 
@@ -197,6 +247,10 @@ export class AeroMetrics {
         height: safeNumber((maxY - minY) * mmPerUnit, 0),
         depth: safeNumber((maxZ - minZ) * mmPerUnit, 0),
       },
+      turbulenceIndex,
+      flowRegime,
+      dragForceNewtons: safeNumber(dragForceNewtons, 0),
+      wakeIntensity: safeNumber(wakeIntensity, 0.1),
       sampledAt: performance.now(),
     };
 
@@ -223,6 +277,10 @@ export class AeroMetrics {
       printTimeMinutes: 0,
       triangleCount: 0,
       boundsMm: { width: 0, height: 0, depth: 0 },
+      turbulenceIndex: 0,
+      flowRegime: "Laminar",
+      dragForceNewtons: 0,
+      wakeIntensity: 0,
       sampledAt: performance.now(),
     };
     this.last = snapshot;

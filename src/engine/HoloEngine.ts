@@ -82,6 +82,9 @@ const DEFAULT_WIND: WindSettings = {
   enabled: false,
   speedKmh: 120,
   angleOfAttackDeg: 3,
+  rakeMode: "vertical",
+  rakeOffset: 0,
+  smokeDensity: 0.85,
 };
 
 const DEFAULT_SLICER: SlicerSettings = {
@@ -179,6 +182,7 @@ export class HoloEngine {
   private lastMetricRefresh = 0;
   private dissolve = 0;
   private symmetryOpacity = 0;
+  private windOverlay = 0;
   private brushPulse = 0;
   private fullscreenRequested = false;
 
@@ -367,12 +371,14 @@ export class HoloEngine {
     this.scene.add(this.dust);
 
     this.windTunnel = new WindTunnel(this.pixelRatio);
-    this.scene.add(this.windTunnel.points);
+    this.scene.add(this.windTunnel.group);
 
     this.currentMetrics = this.metrics.compute({
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
       realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
+      speedKmh: this.wind.speedKmh,
+      angleOfAttackDeg: this.wind.angleOfAttackDeg,
     });
 
     this.spatialField.build(this.sculpt.currentGeometry);
@@ -805,6 +811,8 @@ export class HoloEngine {
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
       realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
+      speedKmh: this.wind.speedKmh,
+      angleOfAttackDeg: this.wind.angleOfAttackDeg,
     });
 
     this.callbacks.onMetrics(this.currentMetrics);
@@ -948,11 +956,28 @@ export class HoloEngine {
       }
     }
 
+    const windOverlayTarget =
+      this.wind.enabled && this.visualMode !== "heatmap" ? 1 : 0;
+    this.windOverlay = damp(
+      this.windOverlay,
+      windOverlayTarget,
+      0.015,
+      deltaSeconds,
+    );
+    this.surface.uniforms.uWindOverlay.value = this.windOverlay;
+
     this.windTunnel.update({
       deltaSeconds,
+      timeSeconds,
       enabled: this.wind.enabled,
       speedKmh: this.wind.speedKmh,
       windDirection: this.windDirection,
+      rakeMode: this.wind.rakeMode,
+      rakeOffset: this.wind.rakeOffset,
+      smokeDensity: this.wind.smokeDensity,
+      wakeIntensity: this.currentMetrics.wakeIntensity,
+      dragCoefficient: this.currentMetrics.dragCoefficient,
+      liftToDragRatio: this.currentMetrics.liftToDragRatio,
       field: this.spatialField,
     });
 

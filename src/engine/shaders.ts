@@ -11,7 +11,7 @@ import {
 
 /**
  * Shared chunk injected into both surface shaders.
- * Keeps the slicer clipping band identical between hologram and heatmap modes.
+ * Keeps the slicer clipping band and wind uniforms identical between hologram and heatmap modes.
  */
 const SURFACE_COMMON = /* glsl */ `
   uniform float uTime;
@@ -31,6 +31,9 @@ const SURFACE_COMMON = /* glsl */ `
   uniform vec3  uBandColor;
   uniform float uPulse;
   uniform float uDissolve;
+  uniform vec3  uWindDirection;
+  uniform float uWindStrength;
+  uniform float uWindOverlay;
 
   varying vec3 vWorldPosition;
   varying vec3 vWorldNormal;
@@ -145,6 +148,43 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     float sweep = smoothstep(0.988, 1.0, sin(vWorldPosition.y * 1.6 - uTime * 0.85));
     color += mix(uEdgeColor, vec3(0.88, 0.42, 0.08), 0.55) * sweep * 0.38;
 
+    // Automatic Live Aerodynamic Pressure & Drag Boundary Layer Glow when Wind Tunnel is Active
+    if (uWindOverlay > 0.004) {
+      vec3 windDir = normalize(uWindDirection);
+      float incidence = dot(normal, -windDir);
+      float chordCoord = dot(vWorldPosition, windDir);
+      float pressure = clamp(incidence * 0.68 + 0.44 - chordCoord * 0.14, 0.0, 1.0);
+
+      // High-drag windward compression & crimson stagnation pockets
+      float compressMask = smoothstep(0.50, 0.78, pressure);
+      float stagMask = smoothstep(0.72, 0.94, pressure);
+      // Accelerated laminar suction over cambered upper surfaces
+      float suctionMask = smoothstep(0.14, 0.68, normal.y) * smoothstep(0.12, 0.72, 1.0 - abs(incidence));
+      // Leeward low-pressure wake separation
+      float wakeMask = smoothstep(0.30, 0.82, -incidence);
+
+      // Animated shear streamlines sweeping along the titanium skin
+      float flowWave = sin(chordCoord * 15.0 - uTime * (4.8 + uWindStrength * 5.2) + vLocalPosition.z * 4.2);
+      float shearStreaks = smoothstep(0.60, 0.98, flowWave) * (0.45 + fresnel * 0.55);
+
+      vec3 aeroTint = vec3(0.0);
+      aeroTint += vec3(0.05, 0.68, 0.52) * suctionMask * 0.72;
+      aeroTint += vec3(0.92, 0.42, 0.04) * compressMask * 0.88;
+      aeroTint += vec3(0.96, 0.10, 0.14) * stagMask * 1.25;
+      aeroTint += vec3(0.08, 0.24, 0.54) * wakeMask * 0.42;
+
+      vec3 streakTint = mix(vec3(0.20, 0.78, 0.98), vec3(0.98, 0.44, 0.08), compressMask);
+      aeroTint += streakTint * shearStreaks * 0.36;
+
+      float maskWeight = clamp(
+        suctionMask * 0.42 + compressMask * 0.55 + stagMask * 0.72 + wakeMask * 0.32,
+        0.0,
+        0.78
+      );
+      color = mix(color, color * 0.42 + aeroTint, maskWeight * uWindOverlay);
+      color += aeroTint * 0.24 * uWindOverlay;
+    }
+
     float alpha = clamp(uOpacity + fresnel * 0.18, 0.0, 0.98);
     color = applyOverlays(color, alpha);
 
@@ -167,9 +207,6 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
 const HEATMAP_FRAGMENT = /* glsl */ `
   ${SURFACE_COMMON}
   ${SURFACE_OVERLAYS}
-
-  uniform vec3  uWindDirection;
-  uniform float uWindStrength;
 
   // Calibrated linear-space aerospace CFD pressure ramp
   vec3 pressureRamp(float t) {
@@ -243,6 +280,7 @@ export interface SurfaceUniforms {
   uDissolve: { value: number };
   uWindDirection: { value: Vector3 };
   uWindStrength: { value: number };
+  uWindOverlay: { value: number };
 }
 
 function createSurfaceUniforms(): SurfaceUniforms {
@@ -266,6 +304,7 @@ function createSurfaceUniforms(): SurfaceUniforms {
     uDissolve: { value: 0 },
     uWindDirection: { value: new Vector3(1, 0, 0) },
     uWindStrength: { value: 1 },
+    uWindOverlay: { value: 0 },
   };
 }
 
@@ -310,6 +349,154 @@ export function createSurfaceMaterials(): SurfaceMaterialBundle {
   return { hologram, heatmap, uniforms, clippingPlane };
 }
 
+/**
+ * Camera-aligned volumetric F1 smoke streamline & wingtip vortex ribbon shader.
+ */
+const RIBBON_VERTEX = /* glsl */ `
+  uniform float uWidthScale;
+
+  attribute vec3  aTangent;
+  attribute float aSide;
+  attribute vec2  aUv;
+  attribute vec3  aState;
+  attribute float aWidth;
+  attribute float aSeed;
+
+  varying vec2  vUv;
+  varying vec3  vState;
+  varying float vSeed;
+
+  void main() {
+    vUv = aUv;
+    vState = aState;
+    vSeed = aSeed;
+
+    vec4 worldCenter = modelMatrix * vec4(position, 1.0);
+    vec3 viewDir = normalize(cameraPosition - worldCenter.xyz);
+    vec3 tangent = normalize(mat3(modelMatrix) * aTangent);
+
+    vec3 right = cross(tangent, viewDir);
+    float rLen = length(right);
+    if (rLen < 1e-4) {
+      right = vec3(0.0, 1.0, 0.0);
+    } else {
+      right /= rLen;
+    }
+
+    vec3 displaced = worldCenter.xyz + right * (aSide * aWidth * uWidthScale);
+    gl_Position = projectionMatrix * viewMatrix * vec4(displaced, 1.0);
+  }
+`;
+
+const RIBBON_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uFlowSpeed;
+  uniform float uDensity;
+
+  varying vec2  vUv;
+  varying vec3  vState;
+  varying float vSeed;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  void main() {
+    float across = abs(vUv.y - 0.5) * 2.0;
+    float suction = clamp(vState.x, 0.0, 1.0);
+    float pressure = clamp(vState.y, 0.0, 1.0);
+    float turbulence = clamp(vState.z, 0.0, 1.0);
+
+    // Animated F1 smoke wisps streaming smoothly along the ribbon
+    float phase = vUv.x * 9.5 - uTime * uFlowSpeed + vSeed * 23.0;
+    float wispMain = noise2(vec2(phase * 1.4, vUv.y * 2.6 + vSeed * 11.0));
+    float wispFine = noise2(vec2(phase * 3.1 + turbulence * 1.8, vUv.y * 5.2 - uTime * 1.2));
+    float pulse = 0.72 + 0.28 * sin(phase * 2.6 + wispMain * 3.2);
+
+    // Silk-smooth core in laminar air, breaking into smoky filaments in turbulent wake
+    float coreTightness = mix(9.2, 3.6, turbulence);
+    float core = exp(-across * across * coreTightness);
+    float mist = smoothstep(1.0, 0.05, across) * mix(0.42, 0.78, wispMain);
+    float breakup = mix(1.0, 0.52 + wispFine * 0.68, turbulence);
+
+    // Calibrated linear-space aerospace CFD spectrum
+    vec3 laminarColor   = vec3(0.10, 0.56, 0.92); // luminous aero cyan-ice
+    vec3 suctionColor   = vec3(0.05, 0.78, 0.48); // accelerated emerald suction
+    vec3 compressColor  = vec3(0.96, 0.42, 0.03); // tungsten compression
+    vec3 turbulentColor = vec3(0.96, 0.08, 0.14); // crimson drag & wake separation
+
+    vec3 color = mix(laminarColor, suctionColor, smoothstep(0.18, 0.66, suction));
+    color = mix(color, compressColor, smoothstep(0.28, 0.64, pressure));
+    color = mix(color, turbulentColor, smoothstep(0.32, 0.70, max(turbulence, pressure * 0.88)));
+
+    // Hue-preserving luminous filament core without washing chromatic bands out to white
+    vec3 coreColor = color * (1.0 + core * 0.68) + vec3(0.16, 0.22, 0.28) * core * (1.0 - turbulence * 0.7);
+
+    float endFade = smoothstep(0.0, 0.08, vUv.x) * (1.0 - smoothstep(0.84, 1.0, vUv.x));
+    float alpha = (core * 0.58 + mist * 0.24) * pulse * breakup * endFade * uOpacity * uDensity;
+
+    if (alpha < 0.004) {
+      discard;
+    }
+
+    gl_FragColor = vec4(coreColor * (0.76 + core * 0.36), clamp(alpha, 0.0, 0.88));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface RibbonUniforms {
+  uTime: { value: number };
+  uOpacity: { value: number };
+  uFlowSpeed: { value: number };
+  uDensity: { value: number };
+  uWidthScale: { value: number };
+}
+
+export interface RibbonMaterialBundle {
+  material: ShaderMaterial;
+  uniforms: RibbonUniforms;
+}
+
+export function createStreamRibbonMaterial(
+  widthScale = 1,
+): RibbonMaterialBundle {
+  const uniforms: RibbonUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0 },
+    uFlowSpeed: { value: 3.4 },
+    uDensity: { value: 0.85 },
+    uWidthScale: { value: widthScale },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: RIBBON_VERTEX,
+    fragmentShader: RIBBON_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+  });
+  material.name = "cfd-smoke-ribbons";
+
+  return { material, uniforms };
+}
+
 const PARTICLE_VERTEX = /* glsl */ `
   uniform float uSize;
   uniform float uPixelRatio;
@@ -328,14 +515,17 @@ const PARTICLE_VERTEX = /* glsl */ `
     vec4 viewPosition = viewMatrix * modelMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * viewPosition;
 
-    float speedScale = 0.55 + aSpeed * 0.9;
-    float perspective = 300.0 / max(1.0, -viewPosition.z);
+    float depth = max(1.2, -viewPosition.z);
+    float speedScale = 0.65 + aSpeed * 0.75;
+    float perspective = 7.2 / depth;
+    float nearFade = smoothstep(1.3, 2.5, -viewPosition.z);
 
-    gl_PointSize = uSize * speedScale * perspective * uPixelRatio;
+    gl_PointSize = clamp(uSize * speedScale * perspective * uPixelRatio, 1.5, 12.0);
 
     float fadeIn = smoothstep(0.0, 0.12, aLife);
     float fadeOut = 1.0 - smoothstep(0.84, 1.0, aLife);
-    vAlpha = uOpacity * fadeIn * fadeOut * (0.4 + aSpeed * 0.75);
+    float energyBoost = 0.22 + smoothstep(0.22, 0.85, aPressure) * 0.68;
+    vAlpha = uOpacity * nearFade * fadeIn * fadeOut * energyBoost * (0.45 + aSpeed * 0.55);
   }
 `;
 
@@ -344,14 +534,14 @@ const PARTICLE_FRAGMENT = /* glsl */ `
   varying float vAlpha;
 
   vec3 flowRamp(float t) {
-    vec3 laminar    = vec3(0.86, 0.90, 0.96); // luminous titanium laminar
-    vec3 compress   = vec3(0.90, 0.60, 0.24); // calibrated tungsten compression
-    vec3 stagnation = vec3(0.88, 0.32, 0.32); // crimson stagnation
-    vec3 wake       = vec3(0.24, 0.79, 0.54); // emerald slipstream wake
+    vec3 laminar    = vec3(0.14, 0.58, 0.92); // luminous aero cyan-ice
+    vec3 suction    = vec3(0.06, 0.78, 0.50); // accelerated emerald suction
+    vec3 compress   = vec3(0.96, 0.44, 0.04); // calibrated tungsten compression
+    vec3 turbulent  = vec3(0.96, 0.10, 0.15); // crimson turbulent wake
 
-    vec3 color = mix(laminar, compress, smoothstep(0.32, 0.64, t));
-    color = mix(color, stagnation, smoothstep(0.64, 0.86, t));
-    color = mix(color, wake, smoothstep(0.86, 1.00, t));
+    vec3 color = mix(laminar, suction, smoothstep(0.20, 0.44, t));
+    color = mix(color, compress, smoothstep(0.44, 0.68, t));
+    color = mix(color, turbulent, smoothstep(0.68, 0.90, t));
     return color;
   }
 
@@ -362,15 +552,15 @@ const PARTICLE_FRAGMENT = /* glsl */ `
       discard;
     }
 
-    float core = 1.0 - smoothstep(0.0, 0.20, d);
+    float core = 1.0 - smoothstep(0.0, 0.18, d);
     float glow = 1.0 - smoothstep(0.0, 0.5, d);
 
     vec3 color = flowRamp(clamp(vPressure, 0.0, 1.0));
-    color += vec3(0.95, 0.97, 1.0) * core * 0.65;
+    color = color * (1.0 + core * 0.55) + vec3(0.18, 0.24, 0.30) * core * 0.28;
 
-    float alpha = vAlpha * (glow * 0.78 + core * 0.95);
+    float alpha = vAlpha * (glow * 0.30 + core * 0.68);
 
-    gl_FragColor = vec4(color, clamp(alpha, 0.0, 1.0));
+    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.88));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -391,7 +581,7 @@ export function createParticleMaterial(
   pixelRatio: number,
 ): ParticleMaterialBundle {
   const uniforms: ParticleUniforms = {
-    uSize: { value: 7.5 },
+    uSize: { value: 4.8 },
     uPixelRatio: { value: pixelRatio },
     uOpacity: { value: 0 },
   };

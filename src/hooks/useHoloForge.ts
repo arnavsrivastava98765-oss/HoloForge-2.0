@@ -41,6 +41,9 @@ const INITIAL_WIND: WindSettings = {
   enabled: false,
   speedKmh: 120,
   angleOfAttackDeg: 3,
+  rakeMode: "vertical",
+  rakeOffset: 0,
+  smokeDensity: 0.85,
 };
 
 const INITIAL_SLICER: SlicerSettings = {
@@ -57,6 +60,10 @@ const INITIAL_METRICS: AeroMetricsSnapshot = {
   printTimeMinutes: 0,
   triangleCount: 0,
   boundsMm: { width: 0, height: 0, depth: 0 },
+  turbulenceIndex: 0,
+  flowRegime: "Laminar",
+  dragForceNewtons: 0,
+  wakeIntensity: 0,
   sampledAt: 0,
 };
 

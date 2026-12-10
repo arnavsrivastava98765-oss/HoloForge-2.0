@@ -4,6 +4,7 @@ import { PRESET_BY_ID } from "../constants";
 import type {
   AeroMetricsSnapshot,
   BrushHit,
+  FlowRegime,
   PresetId,
   VisualMode,
 } from "../types";
@@ -27,6 +28,13 @@ interface TelemetryWingProps {
   zenMode: boolean;
 }
 
+const REGIME_COLOR: Record<FlowRegime, string> = {
+  Laminar: "text-[#3EC98A]",
+  Transitional: "text-[#67B7E1]",
+  Turbulent: "text-[#E59A3C]",
+  Separated: "text-[#E05252]",
+};
+
 export function TelemetryWing({
   preset,
   metrics,
@@ -38,6 +46,7 @@ export function TelemetryWing({
 }: TelemetryWingProps) {
   const prefersReduced = useReducedMotion();
   const presetMeta = PRESET_BY_ID[preset];
+  const turbulenceScale = Math.min(1, Math.max(0.04, metrics.turbulenceIndex / 100));
 
   return (
     <motion.aside
@@ -103,6 +112,78 @@ export function TelemetryWing({
 
           <DragSparkline values={sparkline} />
         </div>
+
+        {/* Live Turbulence & Drag Force Readout — Revealed When Wind Tunnel Is Active */}
+        <AnimatePresence initial={false}>
+          {windEnabled && (
+            <motion.div
+              initial={{ opacity: 0, height: 0, y: -4 }}
+              animate={{ opacity: 1, height: "auto", y: 0 }}
+              exit={{ opacity: 0, height: 0, y: -4 }}
+              transition={{ duration: 0.24, ease: STUDIO_EASE }}
+              className="overflow-hidden"
+            >
+              <div className="space-y-2.5 border-t border-white/[0.07] pt-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <div className="font-sans text-[10px] font-medium uppercase tracking-[0.09em] text-[#7A8599]">
+                      Turbulence
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[18px] leading-none font-semibold text-[#F1F5F9] tabular-nums">
+                      <RollingMetric value={metrics.turbulenceIndex} decimals={0} />
+                      <span className="text-[10px] font-normal text-[#7A8599]">%</span>
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <div className="font-sans text-[10px] font-medium uppercase tracking-[0.09em] text-[#7A8599]">
+                      Flow Regime
+                    </div>
+                    <div
+                      className={`mt-0.5 font-mono text-[12px] font-semibold tracking-tight ${REGIME_COLOR[metrics.flowRegime]}`}
+                    >
+                      {metrics.flowRegime}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Calibrated Turbulence Gauge */}
+                <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                  <motion.div
+                    className="h-full w-full origin-left rounded-full"
+                    animate={{ scaleX: turbulenceScale }}
+                    transition={{ duration: 0.3, ease: STUDIO_EASE }}
+                    style={{
+                      background:
+                        "linear-gradient(90deg, #67B7E1 0%, #3EC98A 32%, #E59A3C 68%, #E05252 100%)",
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 border-t border-white/[0.07] pt-2">
+                  <div className="border-r border-white/[0.07] pr-2.5">
+                    <div className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+                      Drag Force
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[13px] font-semibold text-[#F1F5F9] tabular-nums">
+                      <RollingMetric value={metrics.dragForceNewtons} decimals={2} />
+                      <span className="text-[10px] font-normal text-[#7A8599]">N</span>
+                    </div>
+                  </div>
+                  <div className="pl-3">
+                    <div className="font-sans text-[10px] font-medium uppercase tracking-[0.08em] text-[#7A8599]">
+                      Wake Shear
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[13px] font-semibold text-[#DCE6F2] tabular-nums">
+                      <RollingMetric value={metrics.wakeIntensity * 100} decimals={0} />
+                      <span className="text-[10px] font-normal text-[#7A8599]">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Surface & Fabrication Metrics — Crisp 1px Hairline Architectural Grid */}
         <div className="border-t border-white/[0.07] pt-3">
@@ -171,18 +252,38 @@ export function TelemetryWing({
               className="overflow-hidden"
             >
               <div className="space-y-1.5 border-t border-white/[0.07] pt-3">
-                <div className="flex justify-between font-sans text-[10px] font-medium text-[#8A94A6]">
-                  <span>Wake</span>
-                  <span>Laminar</span>
-                  <span>Stagnation</span>
-                </div>
-                <div
-                  className="h-1.5 w-full rounded-full border border-white/[0.08]"
-                  style={{
-                    background:
-                      "linear-gradient(90deg, #0E1420 0%, #2B4D78 28%, #6396B5 54%, #E59A3C 78%, #E05252 100%)",
-                  }}
-                />
+                {windEnabled ? (
+                  <>
+                    <div className="flex justify-between font-sans text-[9.5px] font-medium text-[#8A94A6]">
+                      <span>Laminar</span>
+                      <span>Suction</span>
+                      <span>Compress</span>
+                      <span>Vortex</span>
+                    </div>
+                    <div
+                      className="h-1.5 w-full rounded-full border border-white/[0.08]"
+                      style={{
+                        background:
+                          "linear-gradient(90deg, #5EB8E5 0%, #3EC98A 34%, #E59A3C 68%, #E05252 100%)",
+                      }}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between font-sans text-[10px] font-medium text-[#8A94A6]">
+                      <span>Wake</span>
+                      <span>Laminar</span>
+                      <span>Stagnation</span>
+                    </div>
+                    <div
+                      className="h-1.5 w-full rounded-full border border-white/[0.08]"
+                      style={{
+                        background:
+                          "linear-gradient(90deg, #0E1420 0%, #2B4D78 28%, #6396B5 54%, #E59A3C 78%, #E05252 100%)",
+                      }}
+                    />
+                  </>
+                )}
               </div>
             </motion.div>
           )}

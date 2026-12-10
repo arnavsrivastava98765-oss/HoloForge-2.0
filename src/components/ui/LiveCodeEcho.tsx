@@ -88,9 +88,9 @@ export function LiveCodeEcho({
 
   useEffect(() => {
     emitCode(
-      `cfd.tunnel({ active: ${wind.enabled}, vel: ${wind.speedKmh}, aoa: "${wind.angleOfAttackDeg >= 0 ? "+" : ""}${wind.angleOfAttackDeg}°" })`,
+      `cfd.tunnel({ active: ${wind.enabled}, vel: ${wind.speedKmh}, aoa: "${wind.angleOfAttackDeg >= 0 ? "+" : ""}${wind.angleOfAttackDeg}°", rake: "${wind.rakeMode}" })`,
     );
-  }, [wind.enabled, wind.speedKmh, wind.angleOfAttackDeg]);
+  }, [wind.enabled, wind.speedKmh, wind.angleOfAttackDeg, wind.rakeMode, wind.rakeOffset, wind.smokeDensity]);
 
   useEffect(() => {
     if (isOptimizing) {

@@ -15,6 +15,10 @@ export type InteractionMode = "mouse" | "hand";
 
 export type RendererStatus = "initializing" | "ready" | "lost" | "restored";
 
+export type SmokeRakeMode = "vertical" | "grid" | "wingtip";
+
+export type FlowRegime = "Laminar" | "Transitional" | "Turbulent" | "Separated";
+
 export interface BrushSettings {
   tool: SculptTool;
   radius: number;
@@ -26,6 +30,9 @@ export interface WindSettings {
   enabled: boolean;
   speedKmh: number;
   angleOfAttackDeg: number;
+  rakeMode: SmokeRakeMode;
+  rakeOffset: number;
+  smokeDensity: number;
 }
 
 export interface SlicerSettings {
@@ -48,6 +55,10 @@ export interface AeroMetricsSnapshot {
   printTimeMinutes: number;
   triangleCount: number;
   boundsMm: BoundsMm;
+  turbulenceIndex: number;
+  flowRegime: FlowRegime;
+  dragForceNewtons: number;
+  wakeIntensity: number;
   sampledAt: number;
 }
 
