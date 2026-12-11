@@ -135,6 +135,36 @@ export class SculptMesh {
     this.markGeometryUpdated(true);
   }
 
+  /** Swaps in a user-imported indexed BufferGeometry (STL/OBJ), rebuilding adjacency & history. */
+  public loadCustomGeometry(next: BufferGeometry): void {
+    this.geometry.dispose();
+    this.geometry = next;
+    this.mesh.geometry = next;
+
+    this.positions = next.getAttribute("position").array as Float32Array;
+    this.normals = next.getAttribute("normal").array as Float32Array;
+    this.indices = this.readIndices(next);
+    this.neighbors = buildNeighborMap(this.indices, this.positions.length / 3);
+    this.basePositions = new Float32Array(this.positions);
+
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    this.cancelOptimize();
+
+    this.geometryVersion += 1;
+    this.markGeometryUpdated(true);
+  }
+
+  /** Creates a standalone clone of the untouched baseline geometry for Before/After ghost comparison. */
+  public createBaselineGeometryCopy(): BufferGeometry {
+    const copy = this.geometry.clone();
+    const pos = copy.getAttribute("position") as BufferAttribute;
+    (pos.array as Float32Array).set(this.basePositions);
+    pos.needsUpdate = true;
+    copy.computeVertexNormals();
+    return copy;
+  }
+
   /** Restores the untouched preset shape while keeping one undo step. */
   public resetToBase(): void {
     this.pushUndoSnapshot();
@@ -247,6 +277,12 @@ export class SculptMesh {
         break;
       case "smooth":
         this.brushSmooth(center, radiusSq, radius, smoothStrength);
+        break;
+      case "crease":
+        this.brushCrease(center, normal, radiusSq, radius, displacementStrength);
+        break;
+      case "flatten":
+        this.brushFlatten(center, normal, radiusSq, radius, smoothStrength);
         break;
       default: {
         const exhaustive: never = brush.tool;
@@ -377,6 +413,130 @@ export class SculptMesh {
       p[i] += (sx - p[i]) * t;
       p[i + 1] += (sy - p[i + 1]) * t;
       p[i + 2] += (sz - p[i + 2]) * t;
+    }
+  }
+
+  /**
+   * Aerospace Crease brush: pinches vertices laterally toward the stroke ridge along
+   * the tangent plane while carving a crisp normal crest for leading edges & endplates.
+   */
+  private brushCrease(
+    center: Vector3,
+    normal: Vector3,
+    radiusSq: number,
+    radius: number,
+    strength: number,
+  ): void {
+    const p = this.positions;
+    const pinchGain = clamp01(strength * 5.2);
+    const liftGain = strength * 0.85;
+
+    for (let i = 0; i < p.length; i += 3) {
+      const dx = p[i] - center.x;
+      const dy = p[i + 1] - center.y;
+      const dz = p[i + 2] - center.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+
+      if (distSq > radiusSq) {
+        continue;
+      }
+
+      const falloff = this.falloff(Math.sqrt(distSq), radius);
+      if (falloff <= 0) {
+        continue;
+      }
+
+      // Remove normal component to isolate tangent-plane vector toward brush center
+      const proj = dx * normal.x + dy * normal.y + dz * normal.z;
+      const tx = dx - normal.x * proj;
+      const ty = dy - normal.y * proj;
+      const tz = dz - normal.z * proj;
+
+      const pinch = falloff * (1 - falloff * 0.35) * pinchGain;
+      const crest = Math.pow(falloff, 2.2) * liftGain;
+
+      p[i] += -tx * pinch + normal.x * crest;
+      p[i + 1] += -ty * pinch + normal.y * crest;
+      p[i + 2] += -tz * pinch + normal.z * crest;
+    }
+  }
+
+  /**
+   * Aerospace Flatten brush: computes the weighted local tangent plane inside the brush
+   * footprint and smoothly projects vertices onto it for clean fairings & control surfaces.
+   */
+  private brushFlatten(
+    center: Vector3,
+    normal: Vector3,
+    radiusSq: number,
+    radius: number,
+    strength: number,
+  ): void {
+    const p = this.positions;
+    const n = this.normals;
+    const blend = clamp01(strength * 3.8);
+
+    let wSum = 0;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+
+    for (let i = 0; i < p.length; i += 3) {
+      const dx = p[i] - center.x;
+      const dy = p[i + 1] - center.y;
+      const dz = p[i + 2] - center.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > radiusSq) continue;
+
+      const w = this.falloff(Math.sqrt(distSq), radius);
+      if (w <= 0) continue;
+
+      wSum += w;
+      cx += p[i] * w;
+      cy += p[i + 1] * w;
+      cz += p[i + 2] * w;
+      nx += n[i] * w;
+      ny += n[i + 1] * w;
+      nz += n[i + 2] * w;
+    }
+
+    if (wSum <= 1e-6) {
+      return;
+    }
+
+    cx /= wSum;
+    cy /= wSum;
+    cz /= wSum;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen > 1e-5) {
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+    } else {
+      nx = normal.x;
+      ny = normal.y;
+      nz = normal.z;
+    }
+
+    for (let i = 0; i < p.length; i += 3) {
+      const dx = p[i] - center.x;
+      const dy = p[i + 1] - center.y;
+      const dz = p[i + 2] - center.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > radiusSq) continue;
+
+      const falloff = this.falloff(Math.sqrt(distSq), radius);
+      if (falloff <= 0) continue;
+
+      const signedDist =
+        (p[i] - cx) * nx + (p[i + 1] - cy) * ny + (p[i + 2] - cz) * nz;
+      const factor = blend * falloff;
+      p[i] -= nx * signedDist * factor;
+      p[i + 1] -= ny * signedDist * factor;
+      p[i + 2] -= nz * signedDist * factor;
     }
   }
 

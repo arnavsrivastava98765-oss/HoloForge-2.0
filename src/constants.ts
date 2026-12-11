@@ -1,4 +1,13 @@
-import type { PresetId, PresetMeta, SculptToolMeta } from "./types";
+import type {
+  CameraPresetMeta,
+  OpticalFinishMeta,
+  PresetId,
+  PresetMeta,
+  SculptToolMeta,
+  StageStyleMeta,
+  StudioCustomSurface,
+  StudioMoodMeta,
+} from "./types";
 
 export const SDF_RESOLUTION = 32;
 export const HISTORY_LIMIT = 20;
@@ -67,6 +76,190 @@ export const SCULPT_TOOLS: readonly SculptToolMeta[] = [
   { id: "carve", label: "Carve", hint: "Indent inward into mesh" },
   { id: "inflate", label: "Inflate", hint: "Expand radially along vertices" },
   { id: "smooth", label: "Smooth", hint: "Laplacian surface fairing" },
+  { id: "crease", label: "Crease", hint: "Pinch sharp leading edges & ridges" },
+  { id: "flatten", label: "Flatten", hint: "Level surface onto local tangent plane" },
+];
+
+export const OPTICAL_FINISHES: readonly OpticalFinishMeta[] = [
+  {
+    id: "champagne-glass",
+    label: "Frosted Champagne Glass",
+    shortLabel: "Champagne",
+    swatch: "linear-gradient(135deg, #271e15 0%, #c89d5e 58%, #f8e5c4 100%)",
+    accent: "#E5B46C",
+    hint: "Half-transparent frosted smoked obsidian-champagne optical glass",
+  },
+  {
+    id: "smoked-carbon",
+    label: "Smoked Carbon Weave",
+    shortLabel: "Carbon",
+    swatch: "linear-gradient(135deg, #0b0d11 0%, #262c36 52%, #687385 100%)",
+    accent: "#A6B4C8",
+    hint: "2x2 aerospace twill carbon weave sealed in clearcoat resin",
+  },
+  {
+    id: "liquid-chrome",
+    label: "Liquid Chrome Alloy",
+    shortLabel: "Chrome",
+    swatch: "linear-gradient(135deg, #2c3442 0%, #c7d4e6 50%, #ffffff 100%)",
+    accent: "#E6EFFA",
+    hint: "Mirror-polished mercury alloy with high-contrast softbox bands",
+  },
+  {
+    id: "sapphire-crystal",
+    label: "Deep Sapphire Crystal",
+    shortLabel: "Sapphire",
+    swatch: "linear-gradient(135deg, #071630 0%, #2468c8 56%, #94d8ff 100%)",
+    accent: "#6BC4FA",
+    hint: "High-IOR cobalt optical crystal with prismatic edge dispersion",
+  },
+  {
+    id: "rose-titanium",
+    label: "Brushed Rose Titanium",
+    shortLabel: "Rose Ti",
+    swatch: "linear-gradient(135deg, #2d1814 0%, #c47458 56%, #f4cbb6 100%)",
+    accent: "#E5987C",
+    hint: "Anisotropic lathe-brushed aerospace rose-copper titanium",
+  },
+  {
+    id: "emerald-crystal",
+    label: "Imperial Emerald Crystal",
+    shortLabel: "Emerald",
+    swatch: "linear-gradient(135deg, #041d15 0%, #169868 55%, #9af5ce 100%)",
+    accent: "#4BE3A6",
+    hint: "Jewel-cut malachite optical crystal with emerald internal depth",
+  },
+  {
+    id: "aurora-opal",
+    label: "Aurora Opal Pearl",
+    shortLabel: "Aurora Opal",
+    swatch: "linear-gradient(135deg, #1b2238 0%, #98c5ff 44%, #f4b7e8 76%, #a8ffe4 100%)",
+    accent: "#C6DCFF",
+    hint: "Iridescent mother-of-pearl glass shifting rose, mint & glacier",
+  },
+  {
+    id: "crimson-ruby",
+    label: "Crimson Ruby Glass",
+    shortLabel: "Ruby Glass",
+    swatch: "linear-gradient(135deg, #26050b 0%, #c8223d 56%, #ff9ea8 100%)",
+    accent: "#F45B74",
+    hint: "Smoked pomegranate-ruby crystal with warm carmine edge fire",
+  },
+  {
+    id: "forged-gold-carbon",
+    label: "Forged Gold Carbon",
+    shortLabel: "Forged Gold",
+    swatch: "linear-gradient(135deg, #090a0d 0%, #2b2924 46%, #e2b254 78%, #14161b 100%)",
+    accent: "#E8BA5C",
+    hint: "Chopped aerospace forged carbon inlaid with 24k gold flakes",
+  },
+  {
+    id: "cobalt-stealth",
+    label: "Anodized Cobalt Stealth",
+    shortLabel: "Cobalt Ti",
+    swatch: "linear-gradient(135deg, #070d1b 0%, #1d428a 56%, #689ef8 100%)",
+    accent: "#609BF8",
+    hint: "Matte satin-anodized deep stealth cobalt titanium alloy",
+  },
+];
+
+export const STUDIO_MOODS: readonly StudioMoodMeta[] = [
+  {
+    id: "golden-atelier",
+    label: "Golden Atelier",
+    shortLabel: "Golden",
+    swatch: "linear-gradient(135deg, #1b140c 0%, #e4b56a 100%)",
+    hint: "Warm champagne softboxes, cool cyclorama fill & golden caustics",
+  },
+  {
+    id: "arctic-studio",
+    label: "Arctic Studio",
+    shortLabel: "Arctic",
+    swatch: "linear-gradient(135deg, #0d1a2c 0%, #9fd2ff 100%)",
+    hint: "High-key platinum softboxes, glacier reflections & diamond caustics",
+  },
+  {
+    id: "obsidian-noir",
+    label: "Obsidian Noir",
+    shortLabel: "Noir",
+    swatch: "linear-gradient(135deg, #040507 0%, #5c6370 100%)",
+    hint: "Stealth negative-fill lighting with razor-sharp gallery rim blades",
+  },
+  {
+    id: "sunset-atelier",
+    label: "Sunset Atelier",
+    shortLabel: "Sunset",
+    swatch: "linear-gradient(135deg, #21101d 0%, #ea7846 65%, #ffd28d 100%)",
+    hint: "Golden-hour amber key strips with twilight indigo cyclorama fill",
+  },
+  {
+    id: "emerald-vault",
+    label: "Emerald Vault",
+    shortLabel: "Emerald",
+    swatch: "linear-gradient(135deg, #051612 0%, #26b884 100%)",
+    hint: "Museum jade softboxes with deep malachite mirror floor caustics",
+  },
+  {
+    id: "cyber-neon",
+    label: "Cyber Neon Rain",
+    shortLabel: "Neon",
+    swatch: "linear-gradient(135deg, #0d0a24 0%, #22d3ee 52%, #c048ff 100%)",
+    hint: "Dual architectural cyan-and-violet strip lights over wet obsidian mirror",
+  },
+  {
+    id: "deep-space",
+    label: "Deep Space Void",
+    shortLabel: "Space",
+    swatch: "linear-gradient(135deg, #020308 0%, #3b5392 65%, #e2eeff 100%)",
+    hint: "Razor starlight key beam suspended over cosmic obsidian void",
+  },
+];
+
+export const STAGE_STYLES: readonly StageStyleMeta[] = [
+  {
+    id: "emitter",
+    label: "Emitter",
+    hint: "Signature machined titanium projector ring with optical lens & gimbals",
+  },
+  {
+    id: "monolith",
+    label: "Monolith",
+    hint: "Beveled dark-obsidian museum plinth with recessed halo light slit",
+  },
+  {
+    id: "halo-ring",
+    label: "Halo Ring",
+    hint: "Ultra-minimal floating glass ring maximizing mirror floor reflections",
+  },
+];
+
+export const CUSTOM_TINT_CHIPS: readonly {
+  label: string;
+  baseHex: string;
+  rimHex: string;
+}[] = [
+  { label: "Champagne", baseHex: "#2a1d11", rimHex: "#f2c475" },
+  { label: "Emerald", baseHex: "#083022", rimHex: "#4ee8a8" },
+  { label: "Sapphire", baseHex: "#0d2864", rimHex: "#76ceff" },
+  { label: "Crimson", baseHex: "#3a0b15", rimHex: "#ff667e" },
+  { label: "Amethyst", baseHex: "#24113d", rimHex: "#c98bff" },
+  { label: "Glacier", baseHex: "#162638", rimHex: "#d8f2ff" },
+];
+
+export const DEFAULT_CUSTOM_SURFACE: StudioCustomSurface = {
+  customColorEnabled: false,
+  baseTintHex: "#2a1d11",
+  rimAccentHex: "#f2c475",
+  opacityMultiplier: 1.0,
+  glowMultiplier: 1.0,
+  frostMultiplier: 1.0,
+};
+
+export const CAMERA_PRESETS: readonly CameraPresetMeta[] = [
+  { id: "hero", label: "Hero", hint: "Balanced 3/4 gallery showcase angle" },
+  { id: "mirror-glide", label: "Mirror Glide", hint: "Low grazing angle over mirror floor & caustics" },
+  { id: "macro-ribs", label: "Macro Ribs", hint: "Close-up inspection of optical glass & internal spars" },
+  { id: "aero-plan", label: "Aero Plan", hint: "Elevated aerodynamic planform & streamline view" },
 ];
 
 export const HOTKEY_HINTS: ReadonlyArray<{ key: string; label: string }> = [

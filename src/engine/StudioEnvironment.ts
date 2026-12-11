@@ -16,6 +16,7 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
 } from "three";
+import type { StudioMoodId } from "../types";
 
 export interface HardwareMicroTextures {
   brushedCollarRoughness: CanvasTexture;
@@ -26,6 +27,170 @@ export interface HardwareMicroTextures {
   dispose: () => void;
 }
 
+export interface StudioMoodPalette {
+  fogColor: string;
+  fogDensity: number;
+  exposure: number;
+  keyColor: string;
+  keyIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+  emitterColor: string;
+  emitterBaseIntensity: number;
+  mirrorAccent: string;
+  causticPrimary: string;
+  causticSecondary: string;
+  causticIntensity: number;
+  softboxKeyTint: string;
+  softboxRimTint: string;
+}
+
+export const STUDIO_MOOD_PALETTES: Record<StudioMoodId, StudioMoodPalette> = {
+  "golden-atelier": {
+    fogColor: "#060709",
+    fogDensity: 0.036,
+    exposure: 1.08,
+    keyColor: "#fff6ea",
+    keyIntensity: 2.05,
+    rimColor: "#ebd0a6",
+    rimIntensity: 1.24,
+    hemiSky: "#9fb2c8",
+    hemiGround: "#0a0908",
+    hemiIntensity: 0.78,
+    emitterColor: "#f6d496",
+    emitterBaseIntensity: 1.85,
+    mirrorAccent: "#d69e52",
+    causticPrimary: "#e0a34d",
+    causticSecondary: "#f08038",
+    causticIntensity: 0.85,
+    softboxKeyTint: "#fff5e3",
+    softboxRimTint: "#f5c270",
+  },
+  "arctic-studio": {
+    fogColor: "#050912",
+    fogDensity: 0.033,
+    exposure: 1.12,
+    keyColor: "#f2f8ff",
+    keyIntensity: 2.2,
+    rimColor: "#a8d6ff",
+    rimIntensity: 1.45,
+    hemiSky: "#c4def8",
+    hemiGround: "#070c14",
+    hemiIntensity: 0.92,
+    emitterColor: "#a6dcff",
+    emitterBaseIntensity: 1.75,
+    mirrorAccent: "#6eb5e8",
+    causticPrimary: "#7ec8f8",
+    causticSecondary: "#c2e6ff",
+    causticIntensity: 0.82,
+    softboxKeyTint: "#eef7ff",
+    softboxRimTint: "#9ed4ff",
+  },
+  "obsidian-noir": {
+    fogColor: "#030406",
+    fogDensity: 0.044,
+    exposure: 1.02,
+    keyColor: "#f4eee6",
+    keyIntensity: 1.75,
+    rimColor: "#c8d4e6",
+    rimIntensity: 1.65,
+    hemiSky: "#5f6b7e",
+    hemiGround: "#030304",
+    hemiIntensity: 0.42,
+    emitterColor: "#d6ad74",
+    emitterBaseIntensity: 1.35,
+    mirrorAccent: "#9a8262",
+    causticPrimary: "#c2945a",
+    causticSecondary: "#869ab8",
+    causticIntensity: 0.56,
+    softboxKeyTint: "#ece8e1",
+    softboxRimTint: "#b8c7dc",
+  },
+  "sunset-atelier": {
+    fogColor: "#0b0508",
+    fogDensity: 0.036,
+    exposure: 1.1,
+    keyColor: "#ffe0c2",
+    keyIntensity: 2.15,
+    rimColor: "#f28e78",
+    rimIntensity: 1.52,
+    hemiSky: "#9d6c8c",
+    hemiGround: "#100608",
+    hemiIntensity: 0.74,
+    emitterColor: "#ffaa74",
+    emitterBaseIntensity: 1.9,
+    mirrorAccent: "#d97856",
+    causticPrimary: "#f2925a",
+    causticSecondary: "#d85884",
+    causticIntensity: 0.9,
+    softboxKeyTint: "#ffdfc0",
+    softboxRimTint: "#f57c6e",
+  },
+  "emerald-vault": {
+    fogColor: "#030b08",
+    fogDensity: 0.036,
+    exposure: 1.09,
+    keyColor: "#eefcf5",
+    keyIntensity: 2.02,
+    rimColor: "#6be6b0",
+    rimIntensity: 1.48,
+    hemiSky: "#74b09a",
+    hemiGround: "#040a07",
+    hemiIntensity: 0.76,
+    emitterColor: "#74ebb8",
+    emitterBaseIntensity: 1.78,
+    mirrorAccent: "#38a87e",
+    causticPrimary: "#46d89e",
+    causticSecondary: "#b8f2d8",
+    causticIntensity: 0.86,
+    softboxKeyTint: "#e8faf2",
+    softboxRimTint: "#64e2ab",
+  },
+  "cyber-neon": {
+    fogColor: "#060412",
+    fogDensity: 0.035,
+    exposure: 1.12,
+    keyColor: "#d6f2ff",
+    keyIntensity: 1.92,
+    rimColor: "#f264dc",
+    rimIntensity: 1.78,
+    hemiSky: "#6b78c8",
+    hemiGround: "#090414",
+    hemiIntensity: 0.7,
+    emitterColor: "#4ae8ff",
+    emitterBaseIntensity: 2.0,
+    mirrorAccent: "#b456e8",
+    causticPrimary: "#36e2ff",
+    causticSecondary: "#ef52d8",
+    causticIntensity: 0.96,
+    softboxKeyTint: "#c4f4ff",
+    softboxRimTint: "#f45ce0",
+  },
+  "deep-space": {
+    fogColor: "#020307",
+    fogDensity: 0.028,
+    exposure: 1.06,
+    keyColor: "#ffffff",
+    keyIntensity: 2.45,
+    rimColor: "#98b8f4",
+    rimIntensity: 1.62,
+    hemiSky: "#445478",
+    hemiGround: "#010205",
+    hemiIntensity: 0.34,
+    emitterColor: "#b8d4ff",
+    emitterBaseIntensity: 1.55,
+    mirrorAccent: "#6b84ba",
+    causticPrimary: "#8cb4f5",
+    causticSecondary: "#d8e6ff",
+    causticIntensity: 0.62,
+    softboxKeyTint: "#f6f9ff",
+    softboxRimTint: "#88aef4",
+  },
+};
+
 /** Deterministic PRNG for zero-404 procedural hardware micro-textures. */
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -33,18 +198,24 @@ function hash2(x: number, y: number): number {
 }
 
 /**
- * Generates an HDR studio photography lightformer environment map baked once via PMREMGenerator.
- * Models a dark luxury aerospace gallery with:
- * - Warm-white elongated overhead strip softbox
- * - Cool-silver side cyclorama fill panel (warm/cool studio temperature contrast)
- * - Twin grazing warm-champagne rim strips
- * - Soft upward golden emitter bounce disc
+ * Generates an HDR studio photography lightformer environment map baked once via PMREMGenerator
+ * for the requested studio lighting mood across all 7 bespoke studio worlds.
  */
 export function createStudioEnvironmentMap(
   renderer: WebGLRenderer,
+  mood: StudioMoodId = "golden-atelier",
 ): WebGLRenderTarget {
   const studio = new Scene();
-  studio.background = new Color("#050507");
+  const bgMap: Record<StudioMoodId, string> = {
+    "golden-atelier": "#050507",
+    "arctic-studio": "#050912",
+    "obsidian-noir": "#020305",
+    "sunset-atelier": "#0a0408",
+    "emerald-vault": "#020a07",
+    "cyber-neon": "#060312",
+    "deep-space": "#010206",
+  };
+  studio.background = new Color(bgMap[mood]);
 
   const disposables: Array<{ dispose(): void }> = [];
 
@@ -68,59 +239,61 @@ export function createStudioEnvironmentMap(
     disposables.push(geometry, material);
   };
 
-  // 1. Primary overhead elongated warm-white studio strip softbox
-  addLightformer(
-    new PlaneGeometry(12.5, 2.8),
-    "#fff6e8",
-    3.2,
-    [0.8, 7.2, 1.2],
-    [0, 0, 0],
-  );
-
-  // 2. Secondary overhead architectural light ring for smooth curved reflections
-  addLightformer(
-    new RingGeometry(3.8, 4.9, 48),
-    "#f7e4c6",
-    1.55,
-    [0, 8.6, 0],
-    [0, 0, 0],
-  );
-
-  // 3. Cool-silver side cyclorama fill panel (crisp warm/cool gallery contrast)
-  addLightformer(
-    new PlaneGeometry(9.0, 5.5),
-    "#cddcf2",
-    1.65,
-    [-9.5, 2.8, 3.8],
-    [0, 0.2, 0],
-  );
-
-  // 4. Warm champagne-gold grazing rear rim strip
-  addLightformer(
-    new PlaneGeometry(10.5, 2.2),
-    "#f6c87a",
-    2.65,
-    [-2.5, 2.4, -9.2],
-    [0, 0, 0],
-  );
-
-  // 5. Right-side satin champagne kicker strip
-  addLightformer(
-    new PlaneGeometry(6.8, 2.0),
-    "#f0b86e",
-    2.05,
-    [9.0, 2.2, -3.5],
-    [0, 0, 0],
-  );
-
-  // 6. Focused warm optical aperture bounce disc beneath specimen
-  addLightformer(
-    new CircleGeometry(3.2, 36),
-    "#ffdca0",
-    1.95,
-    [0, -6.5, 0],
-    [0, 0, 0],
-  );
+  if (mood === "arctic-studio") {
+    // High-key crisp icy-platinum aerospace laboratory softboxes
+    addLightformer(new PlaneGeometry(13.5, 3.2), "#f4faff", 3.5, [0.6, 7.2, 1.0]);
+    addLightformer(new RingGeometry(3.8, 5.0, 48), "#d2e9ff", 1.85, [0, 8.6, 0]);
+    addLightformer(new PlaneGeometry(9.6, 5.8), "#9cc8f8", 2.0, [-9.5, 2.8, 3.8], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(10.8, 2.4), "#bce4ff", 2.85, [-2.4, 2.5, -9.2]);
+    addLightformer(new PlaneGeometry(7.2, 2.2), "#dff0ff", 2.2, [9.0, 2.4, -3.5]);
+    addLightformer(new CircleGeometry(3.4, 36), "#b4e0ff", 2.05, [0, -6.5, 0]);
+  } else if (mood === "obsidian-noir") {
+    // Low-key dramatic negative-fill stealth showcase with razor-thin light blades
+    addLightformer(new PlaneGeometry(11.5, 1.35), "#f6f0e8", 3.6, [0.6, 7.6, 1.0]);
+    addLightformer(new PlaneGeometry(9.5, 1.2), "#dce6f5", 2.9, [-2.5, 2.4, -9.4]);
+    addLightformer(new PlaneGeometry(6.5, 1.1), "#e8c088", 2.5, [9.2, 2.0, -3.2]);
+    addLightformer(new PlaneGeometry(5.5, 2.5), "#6c7e98", 0.72, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
+    addLightformer(new CircleGeometry(2.4, 36), "#d8ae74", 1.35, [0, -6.5, 0]);
+  } else if (mood === "sunset-atelier") {
+    // Golden-hour Venetian copper overhead strip + magenta-rose horizon bounce + violet shadow cyclorama
+    addLightformer(new PlaneGeometry(12.8, 2.6), "#ffe2c0", 3.4, [1.2, 7.0, 1.4]);
+    addLightformer(new RingGeometry(3.6, 4.8, 48), "#f5aa7c", 1.75, [0, 8.6, 0]);
+    addLightformer(new PlaneGeometry(9.2, 5.2), "#b874a4", 1.55, [-9.4, 2.6, 3.8], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(11.0, 2.4), "#ff8260", 2.95, [-2.2, 2.0, -9.2]);
+    addLightformer(new PlaneGeometry(7.2, 2.1), "#f26494", 2.35, [9.0, 2.1, -3.4]);
+    addLightformer(new CircleGeometry(3.3, 36), "#ff9e68", 2.1, [0, -6.5, 0]);
+  } else if (mood === "emerald-vault") {
+    // High-jewelry botanical vault with cool ivory skylight and luminous jade-emerald rim blades
+    addLightformer(new PlaneGeometry(12.2, 2.7), "#f0fdf6", 3.25, [0.6, 7.4, 1.0]);
+    addLightformer(new RingGeometry(3.8, 4.9, 48), "#8af0c4", 1.7, [0, 8.6, 0]);
+    addLightformer(new PlaneGeometry(9.0, 5.2), "#58b896", 1.65, [-9.4, 2.8, 3.6], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(10.6, 2.2), "#38e09e", 2.75, [-2.4, 2.4, -9.2]);
+    addLightformer(new PlaneGeometry(6.8, 1.9), "#c4fae0", 2.15, [9.2, 2.2, -3.2]);
+    addLightformer(new CircleGeometry(3.2, 36), "#4ee4a8", 2.0, [0, -6.5, 0]);
+  } else if (mood === "cyber-neon") {
+    // Split cyan-electric & orchid-magenta neon strip bars for wet midnight specular streaks
+    addLightformer(new PlaneGeometry(12.4, 1.8), "#d2f6ff", 3.3, [0.4, 7.4, 1.2]);
+    addLightformer(new PlaneGeometry(11.2, 1.9), "#1ee4ff", 3.2, [-8.8, 2.6, 3.2], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(11.2, 1.9), "#f848d8", 3.15, [8.8, 2.4, -3.0], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(10.4, 1.6), "#6c5cff", 2.65, [-2.0, 2.5, -9.2]);
+    addLightformer(new RingGeometry(3.6, 4.6, 48), "#7cecff", 1.6, [0, 8.6, 0]);
+    addLightformer(new CircleGeometry(3.2, 36), "#4ae4ff", 2.15, [0, -6.5, 0]);
+  } else if (mood === "deep-space") {
+    // High-contrast orbital solar key with cold lunar-blue rim strips and near-black deep void
+    addLightformer(new PlaneGeometry(10.5, 1.6), "#ffffff", 4.1, [2.2, 7.6, 2.0]);
+    addLightformer(new PlaneGeometry(9.6, 1.1), "#9ec0ff", 2.95, [-3.0, 2.6, -9.5]);
+    addLightformer(new PlaneGeometry(5.8, 0.9), "#d6e6ff", 2.4, [9.4, 1.8, -3.5]);
+    addLightformer(new PlaneGeometry(4.5, 2.0), "#465e94", 0.65, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
+    addLightformer(new CircleGeometry(2.3, 36), "#a6c8ff", 1.45, [0, -6.5, 0]);
+  } else {
+    // Golden Atelier (default): warm champagne overhead strips + cool cyclorama contrast
+    addLightformer(new PlaneGeometry(12.5, 2.8), "#fff6e8", 3.2, [0.8, 7.2, 1.2]);
+    addLightformer(new RingGeometry(3.8, 4.9, 48), "#f7e4c6", 1.55, [0, 8.6, 0]);
+    addLightformer(new PlaneGeometry(9.0, 5.5), "#cddcf2", 1.65, [-9.5, 2.8, 3.8], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(10.5, 2.2), "#f6c87a", 2.65, [-2.5, 2.4, -9.2]);
+    addLightformer(new PlaneGeometry(6.8, 2.0), "#f0b86e", 2.05, [9.0, 2.2, -3.5]);
+    addLightformer(new CircleGeometry(3.2, 36), "#ffdca0", 1.95, [0, -6.5, 0]);
+  }
 
   const pmrem = new PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();

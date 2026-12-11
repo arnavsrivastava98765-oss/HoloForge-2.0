@@ -1,6 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type DragEvent } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { AlertTriangle, Eye } from "lucide-react";
+import { AlertTriangle, Eye, Upload } from "lucide-react";
 import { BiometricPip } from "./components/BiometricPip";
 import { BottomBar } from "./components/BottomBar";
 import { ControlWing } from "./components/ControlWing";
@@ -27,6 +27,7 @@ export function App() {
   });
   const [introRunId, setIntroRunId] = useState(0);
   const [zenMode, setZenMode] = useState(false);
+  const [dragHover, setDragHover] = useState(false);
 
   const handleIntroComplete = useCallback(
     (skipped = false): void => {
@@ -48,15 +49,50 @@ export function App() {
     setZenMode((prev) => !prev);
   }, []);
 
+  const handleDragOver = useCallback((event: DragEvent<HTMLElement>): void => {
+    event.preventDefault();
+    if (!dragHover) setDragHover(true);
+  }, [dragHover]);
+
+  const handleDragLeave = useCallback((event: DragEvent<HTMLElement>): void => {
+    if (event.currentTarget === event.target) {
+      setDragHover(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLElement>): void => {
+      event.preventDefault();
+      setDragHover(false);
+      const file = event.dataTransfer.files?.[0];
+      if (file) {
+        void actions.importCadFile(file);
+      }
+    },
+    [actions],
+  );
+
   const voiceListening =
     state.voiceStatus === "listening" || state.voiceStatus === "starting";
   const presetMeta = PRESET_BY_ID[state.preset];
+  const specimenCode = state.customModel
+    ? `CUSTOM ${state.customModel.format.toUpperCase()}`
+    : presetMeta.code;
+  const specimenTitle = state.customModel
+    ? state.customModel.name
+    : presetMeta.name;
 
   return (
     <MotionConfig reducedMotion="user">
       <main
         data-state={showIntro ? "intro" : "studio"}
         data-zen={zenMode ? "true" : "false"}
+        data-finish={state.opticalFinish}
+        data-mood={state.studioMood}
+        data-stage={state.stageStyle}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         className="relative h-screen w-screen overflow-hidden bg-[#050608] text-[#F1F5F9] select-none"
       >
         {/* Global Precision Optical Crosshair Cursor */}
@@ -136,10 +172,10 @@ export function App() {
                     className="pointer-events-none fixed top-[72px] inset-x-0 z-10 hidden md:flex flex-col items-center text-center"
                   >
                     <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#7A8599]">
-                      <KineticDecode text={presetMeta.code} /> · Aerodynamic Specimen
+                      <KineticDecode text={specimenCode} /> · Aerodynamic Specimen
                     </span>
                     <h1 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-[#F1F5F9]/92">
-                      <KineticDecode text={presetMeta.name} />
+                      <KineticDecode text={specimenTitle} />
                     </h1>
                     {state.wind.enabled && state.dynamics.flutterWarning && (
                       <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-[0.08em] text-[#FCA5A5] uppercase">
@@ -242,13 +278,31 @@ export function App() {
             />
 
             <ControlWing
+              activeTab={state.activeTab}
               brush={state.brush}
               visualMode={state.visualMode}
               wind={state.wind}
               slicer={state.slicer}
+              wakeSlicer={state.wakeSlicer}
+              ghostCompare={state.ghostCompare}
+              baselineMetrics={state.baselineMetrics}
+              metrics={state.metrics}
+              polarSweep={state.polarSweep}
+              challengeActive={state.challengeActive}
+              challengeEval={state.challengeEval}
+              caliper={state.caliper}
+              customModel={state.customModel}
+              opticalFinish={state.opticalFinish}
+              customSurface={state.customSurface}
+              studioMood={state.studioMood}
+              stageStyle={state.stageStyle}
+              cameraPreset={state.cameraPreset}
+              turntableActive={state.turntableActive}
+              isRecordingClip={state.isRecordingClip}
               isOptimizing={state.isOptimizing}
               optimizeProgress={state.optimizeProgress}
               zenMode={zenMode}
+              onSetActiveTab={actions.setActiveTab}
               onSelectTool={actions.setTool}
               onUpdateBrush={actions.updateBrush}
               onToggleSymmetry={actions.toggleSymmetry}
@@ -257,11 +311,32 @@ export function App() {
               onSetSlicerLayer={actions.setSlicerLayer}
               onUpdateWind={actions.updateWind}
               onToggleWind={actions.toggleWind}
+              onToggleWakeSlicer={actions.toggleWakeSlicer}
+              onUpdateWakeSlicer={actions.updateWakeSlicer}
+              onToggleGhostCompare={actions.toggleGhostCompare}
+              onRunPolarSweep={actions.runPolarSweep}
+              onToggleChallenge={actions.toggleChallenge}
+              onToggleCaliper={actions.toggleCaliper}
+              onClearCaliper={actions.clearCaliper}
+              onImportCadFile={(file) => void actions.importCadFile(file)}
+              onSetOpticalFinish={actions.setOpticalFinish}
+              onUpdateCustomSurface={actions.updateCustomSurface}
+              onResetCustomSurface={actions.resetCustomSurface}
+              onSetStudioMood={actions.setStudioMood}
+              onSetStageStyle={actions.setStageStyle}
+              onSetCameraPreset={actions.setCameraPreset}
+              onToggleTurntable={actions.toggleTurntable}
+              onCaptureSnapshot={actions.captureSnapshot}
+              onRecordTurntableClip={() => void actions.recordTurntableClip()}
               onTriggerOptimize={actions.triggerOptimize}
             />
 
             <TelemetryWing
               preset={state.preset}
+              customModel={state.customModel}
+              ghostCompare={state.ghostCompare}
+              baselineMetrics={state.baselineMetrics}
+              challengeEval={state.challengeEval}
               metrics={state.metrics}
               dynamics={state.dynamics}
               sparkline={state.sparkline}
@@ -283,6 +358,26 @@ export function App() {
               voiceTranscript={state.voiceTranscript}
               voiceListening={voiceListening}
             />
+
+            {/* Optical Drag-and-Drop CAD Import Overlay */}
+            <AnimatePresence>
+              {dragHover && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="pointer-events-none fixed inset-6 z-50 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-[#E59A3C]/70 bg-[#050608]/78"
+                >
+                  <Upload className="h-9 w-9 text-[#E59A3C]" />
+                  <p className="mt-3 font-display text-[17px] font-semibold tracking-tight text-[#F8FAFC]">
+                    Drop .STL or .OBJ to Holograph
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-[#9AA6B8]">
+                    Auto-welds vertices · Centers onto projector · Wraps in active optical material
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </>
         )}
       </main>

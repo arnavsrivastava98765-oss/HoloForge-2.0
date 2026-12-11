@@ -353,7 +353,11 @@ export class WindTunnel {
     const deltaSeconds = Math.min(0.05, Math.max(0, input.deltaSeconds));
     const targetOpacity = input.enabled ? 1 : 0;
 
-    this.opacity = damp(this.opacity, targetOpacity, 0.015, deltaSeconds);
+    const fadeSmooth = input.enabled ? 0.0025 : 0.0015;
+    this.opacity = damp(this.opacity, targetOpacity, fadeSmooth, deltaSeconds);
+    if (!input.enabled && this.opacity < 0.01) {
+      this.opacity = 0;
+    }
     const density = clamp(input.smokeDensity, 0.3, 1);
 
     this.uniforms.uOpacity.value = this.opacity * (0.52 + density * 0.48);

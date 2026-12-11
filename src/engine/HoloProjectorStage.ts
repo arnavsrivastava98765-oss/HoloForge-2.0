@@ -32,25 +32,28 @@ import {
   type PhotonDustUniforms,
   type ProjectorBeamUniforms,
 } from "./shaders";
-import type { HardwareMicroTextures } from "./StudioEnvironment";
+import type { StageStyleId } from "../types";
+import type { HardwareMicroTextures, StudioMoodPalette } from "./StudioEnvironment";
 
 const FLOOR_Y = -1.42;
 
 /**
- * Composite multi-part machined PBR 3D Holo-Projector Emitter Stage:
- * 1. Stepped bead-blasted titanium base plinth grounded flush on the studio floor
- * 2. Machined brushed-titanium optical aperture collar & recessed dark lens well
- * 3. Optical Fresnel diffraction aperture lens with rotating 12-blade iris & photon core
- * 4. 12 radial cooling fins & 3 calibrated tungsten orientation nodes
- * 5. Dual counter-rotating precision calibration gimbal rings
- * 6. Layered upward volumetric projection light cones, rising photon dust stream & laser filaments
- * 7. Floating 3D wingspan & root-chord measurement arcs dynamically scaled to the active preset
+ * Composite multi-part machined PBR 3D Holo-Projector Emitter Stage with 3 switchable architectures:
+ * - "emitter": Signature machined titanium plinth, cooling fins, sapphire dome & counter-rotating gimbals
+ * - "monolith": Beveled obsidian museum plinth with recessed glowing halo light slit & brushed trim
+ * - "halo-ring": Minimal floating dark-chrome & optical-glass ring maximizing mirror floor reflections
  */
 export class HoloProjectorStage {
   public readonly group = new Group();
 
+  private readonly emitterStyleGroup = new Group();
+  private readonly monolithStyleGroup = new Group();
+  private readonly haloRingStyleGroup = new Group();
+  private stageStyle: StageStyleId = "emitter";
+
   private readonly gimbalOuter = new Group();
   private readonly gimbalInner = new Group();
+  private readonly haloFloatGroup = new Group();
   private readonly chordArcGroup = new Group();
 
   private readonly outerBeam: {
@@ -76,6 +79,11 @@ export class HoloProjectorStage {
   private readonly emitterRingMaterial: MeshBasicMaterial;
   private readonly arcPrimaryMaterial: LineBasicMaterial;
   private readonly arcAccentMaterial: LineBasicMaterial;
+  private readonly gimbalInnerMaterial: MeshBasicMaterial;
+  private readonly tungstenNodeMaterial: MeshBasicMaterial;
+  private readonly monolithSlitMaterial: MeshBasicMaterial;
+  private readonly haloFilamentMaterial: MeshBasicMaterial;
+  private moodCausticGain = 0.85;
 
   private chordArcPrimary: LineSegments<BufferGeometry, LineBasicMaterial> | null =
     null;
@@ -87,6 +95,16 @@ export class HoloProjectorStage {
 
   public constructor(microTextures?: HardwareMicroTextures) {
     this.group.name = "holo-projector-stage";
+    this.emitterStyleGroup.name = "stage-style-emitter";
+    this.monolithStyleGroup.name = "stage-style-monolith";
+    this.haloRingStyleGroup.name = "stage-style-halo-ring";
+    this.monolithStyleGroup.visible = false;
+    this.haloRingStyleGroup.visible = false;
+    this.group.add(
+      this.emitterStyleGroup,
+      this.monolithStyleGroup,
+      this.haloRingStyleGroup,
+    );
 
     // Macro-grade bead-blasted matte obsidian & lathe-turned brushed bronze PBR hardware
     const mattePlinthMat = new MeshPhysicalMaterial({
@@ -137,9 +155,10 @@ export class HoloProjectorStage {
       depthWrite: false,
       envMapIntensity: 1.85,
     });
-    const tungstenNodeMat = new MeshBasicMaterial({
+    this.tungstenNodeMaterial = new MeshBasicMaterial({
       color: new Color("#e8b666"),
     });
+    const tungstenNodeMat = this.tungstenNodeMaterial;
     const gimbalOuterMat = new MeshPhysicalMaterial({
       color: new Color("#342d26"),
       roughness: 0.32,
@@ -149,13 +168,14 @@ export class HoloProjectorStage {
       clearcoatRoughness: 0.22,
       envMapIntensity: 1.35,
     });
-    const gimbalInnerMat = new MeshBasicMaterial({
+    this.gimbalInnerMaterial = new MeshBasicMaterial({
       color: new Color("#dfb470"),
       transparent: true,
       opacity: 0.36,
       blending: AdditiveBlending,
       depthWrite: false,
     });
+    const gimbalInnerMat = this.gimbalInnerMaterial;
 
     this.emitterRingMaterial = new MeshBasicMaterial({
       color: new Color("#e8c182"),
@@ -181,6 +201,22 @@ export class HoloProjectorStage {
       depthWrite: false,
     });
 
+    this.monolithSlitMaterial = new MeshBasicMaterial({
+      color: new Color("#f6d496"),
+      transparent: true,
+      opacity: 0.78,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.haloFilamentMaterial = new MeshBasicMaterial({
+      color: new Color("#f6d496"),
+      transparent: true,
+      opacity: 0.82,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+
     this.disposableMaterials.push(
       mattePlinthMat,
       machinedCollarMat,
@@ -193,6 +229,8 @@ export class HoloProjectorStage {
       this.emitterRingMaterial,
       this.arcPrimaryMaterial,
       this.arcAccentMaterial,
+      this.monolithSlitMaterial,
+      this.haloFilamentMaterial,
     );
 
     // 1. Primary stepped machined titanium base plinth resting flush at FLOOR_Y + 0.02
@@ -211,7 +249,7 @@ export class HoloProjectorStage {
     const plinthMesh = new Mesh(plinthGeo, mattePlinthMat);
     plinthMesh.position.y = FLOOR_Y + 0.02;
     plinthMesh.name = "projector-base-plinth";
-    this.group.add(plinthMesh);
+    this.emitterStyleGroup.add(plinthMesh);
 
     // 2. Machined brushed-titanium optical bezel collar
     const collarProfile = [
@@ -227,7 +265,7 @@ export class HoloProjectorStage {
     const collarMesh = new Mesh(collarGeo, machinedCollarMat);
     collarMesh.position.y = FLOOR_Y + 0.135;
     collarMesh.name = "projector-aperture-collar";
-    this.group.add(collarMesh);
+    this.emitterStyleGroup.add(collarMesh);
 
     // 3. Recessed optical well + custom Fresnel diffraction aperture lens + emitter rim torus
     const wellGeo = new CircleGeometry(0.84, 64);
@@ -235,7 +273,7 @@ export class HoloProjectorStage {
     this.disposableGeometries.push(wellGeo);
     const wellMesh = new Mesh(wellGeo, lensWellMat);
     wellMesh.position.y = FLOOR_Y + 0.095;
-    this.group.add(wellMesh);
+    this.emitterStyleGroup.add(wellMesh);
 
     const lensGeo = new CircleGeometry(0.82, 64);
     lensGeo.rotateX(-Math.PI / 2);
@@ -245,7 +283,7 @@ export class HoloProjectorStage {
     lensMesh.position.y = FLOOR_Y + 0.132;
     lensMesh.renderOrder = 2;
     lensMesh.name = "projector-optical-diffraction-lens";
-    this.group.add(lensMesh);
+    this.emitterStyleGroup.add(lensMesh);
     this.emitterLens = { mesh: lensMesh, uniforms: emitterLensBundle.uniforms };
 
     const emitterRingGeo = new TorusGeometry(0.85, 0.015, 12, 64);
@@ -254,7 +292,7 @@ export class HoloProjectorStage {
     const emitterRingMesh = new Mesh(emitterRingGeo, this.emitterRingMaterial);
     emitterRingMesh.position.y = FLOOR_Y + 0.195;
     emitterRingMesh.renderOrder = 2;
-    this.group.add(emitterRingMesh);
+    this.emitterStyleGroup.add(emitterRingMesh);
 
     // Subtle domed optical sapphire crystal cover catching live studio softbox highlights
     const sapphireDomeGeo = new SphereGeometry(
@@ -271,7 +309,7 @@ export class HoloProjectorStage {
     sapphireDome.position.y = FLOOR_Y + 0.14 - Math.sqrt(1.95 * 1.95 - 0.83 * 0.83);
     sapphireDome.renderOrder = 3;
     sapphireDome.name = "projector-sapphire-lens-cover";
-    this.group.add(sapphireDome);
+    this.emitterStyleGroup.add(sapphireDome);
 
     // Animated refractive optical caustics projected tightly around the obsidian plinth on the mirror floor
     const causticsGeo = new CircleGeometry(3.25, 72);
@@ -300,7 +338,7 @@ export class HoloProjectorStage {
         Math.sin(angle) * r,
       );
       fin.rotation.y = -angle;
-      this.group.add(fin);
+      this.emitterStyleGroup.add(fin);
 
       if (i % 4 === 0) {
         const beacon = new Mesh(beaconGeo, tungstenNodeMat);
@@ -310,14 +348,14 @@ export class HoloProjectorStage {
           Math.sin(angle) * 1.56,
         );
         beacon.rotation.y = -angle;
-        this.group.add(beacon);
+        this.emitterStyleGroup.add(beacon);
       }
     }
 
     // 5. Dual counter-rotating calibration gimbal rings
     this.gimbalOuter.position.y = FLOOR_Y + 0.27;
     this.gimbalInner.position.y = FLOOR_Y + 0.36;
-    this.group.add(this.gimbalOuter, this.gimbalInner);
+    this.emitterStyleGroup.add(this.gimbalOuter, this.gimbalInner);
 
     // Outer segmented titanium gimbal ring (4 precision arcs)
     const outerArcGeo = new TorusGeometry(1.32, 0.016, 10, 28, Math.PI * 0.38);
@@ -341,13 +379,114 @@ export class HoloProjectorStage {
       this.gimbalOuter.add(pip);
     }
 
-    // Inner glowing cyan vernier gimbal ring
+    // Inner glowing vernier gimbal ring
     const innerRingGeo = new TorusGeometry(0.98, 0.0085, 8, 64);
     innerRingGeo.rotateX(Math.PI / 2);
     this.disposableGeometries.push(innerRingGeo);
     const innerRingMesh = new Mesh(innerRingGeo, gimbalInnerMat);
     innerRingMesh.renderOrder = 2;
     this.gimbalInner.add(innerRingMesh);
+
+    // 5B. MONOLITH STAGE STYLE: Architectural beveled dark-obsidian museum plinth + recessed halo slit
+    const monolithBaseProfile = [
+      new Vector2(0.01, 0),
+      new Vector2(1.74, 0),
+      new Vector2(1.66, 0.08),
+      new Vector2(1.48, 0.08),
+      new Vector2(1.46, 0.115),
+      new Vector2(1.56, 0.125),
+      new Vector2(1.50, 0.215),
+      new Vector2(0.84, 0.215),
+      new Vector2(0.80, 0.19),
+      new Vector2(0.01, 0.19),
+    ];
+    const monolithGeo = new LatheGeometry(monolithBaseProfile, 8);
+    monolithGeo.rotateY(Math.PI / 8);
+    this.disposableGeometries.push(monolithGeo);
+    const monolithMesh = new Mesh(monolithGeo, mattePlinthMat);
+    monolithMesh.position.y = FLOOR_Y + 0.015;
+    monolithMesh.name = "stage-monolith-plinth";
+    this.monolithStyleGroup.add(monolithMesh);
+
+    // Brushed metallic upper chamfered frame inlaid on top of the monolith
+    const monolithTrimGeo = new TorusGeometry(1.06, 0.022, 8, 8);
+    monolithTrimGeo.rotateX(Math.PI / 2);
+    monolithTrimGeo.rotateY(Math.PI / 8);
+    this.disposableGeometries.push(monolithTrimGeo);
+    const monolithTrim = new Mesh(monolithTrimGeo, machinedCollarMat);
+    monolithTrim.position.y = FLOOR_Y + 0.232;
+    this.monolithStyleGroup.add(monolithTrim);
+
+    // Recessed perimeter luminous light slit wrapping around the monolithic shoulder
+    const monolithSlitGeo = new TorusGeometry(1.515, 0.012, 10, 8);
+    monolithSlitGeo.rotateX(Math.PI / 2);
+    monolithSlitGeo.rotateY(Math.PI / 8);
+    this.disposableGeometries.push(monolithSlitGeo);
+    const monolithSlit = new Mesh(monolithSlitGeo, this.monolithSlitMaterial);
+    monolithSlit.position.y = FLOOR_Y + 0.116;
+    monolithSlit.renderOrder = 2;
+    this.monolithStyleGroup.add(monolithSlit);
+
+    // Recessed dark glass top aperture plate
+    const monolithPlateGeo = new CircleGeometry(0.81, 8);
+    monolithPlateGeo.rotateX(-Math.PI / 2);
+    monolithPlateGeo.rotateY(Math.PI / 8);
+    this.disposableGeometries.push(monolithPlateGeo);
+    const monolithPlate = new Mesh(monolithPlateGeo, sapphireCoverMat);
+    monolithPlate.position.y = FLOOR_Y + 0.218;
+    monolithPlate.renderOrder = 2;
+    this.monolithStyleGroup.add(monolithPlate);
+
+    // 5C. HALO RING STAGE STYLE: Minimal floating optical-glass & brushed-chrome ring over mirror floor
+    this.haloFloatGroup.position.y = FLOOR_Y + 0.22;
+    this.haloRingStyleGroup.add(this.haloFloatGroup);
+
+    const haloOuterGeo = new TorusGeometry(1.36, 0.032, 18, 96);
+    haloOuterGeo.rotateX(Math.PI / 2);
+    this.disposableGeometries.push(haloOuterGeo);
+    const haloOuterMesh = new Mesh(haloOuterGeo, machinedCollarMat);
+    haloOuterMesh.name = "stage-halo-outer-ring";
+    this.haloFloatGroup.add(haloOuterMesh);
+
+    const haloGlassGeo = new TorusGeometry(1.16, 0.055, 16, 96);
+    haloGlassGeo.rotateX(Math.PI / 2);
+    haloGlassGeo.scale(1, 0.24, 1);
+    this.disposableGeometries.push(haloGlassGeo);
+    const haloGlassMesh = new Mesh(haloGlassGeo, sapphireCoverMat);
+    haloGlassMesh.renderOrder = 2;
+    this.haloFloatGroup.add(haloGlassMesh);
+
+    const haloFilamentGeo = new TorusGeometry(1.26, 0.009, 10, 96);
+    haloFilamentGeo.rotateX(Math.PI / 2);
+    this.disposableGeometries.push(haloFilamentGeo);
+    const haloFilamentMesh = new Mesh(
+      haloFilamentGeo,
+      this.haloFilamentMaterial,
+    );
+    haloFilamentMesh.renderOrder = 2;
+    this.haloFloatGroup.add(haloFilamentMesh);
+
+    const haloInnerFilamentGeo = new TorusGeometry(0.88, 0.006, 8, 96);
+    haloInnerFilamentGeo.rotateX(Math.PI / 2);
+    this.disposableGeometries.push(haloInnerFilamentGeo);
+    const haloInnerFilament = new Mesh(
+      haloInnerFilamentGeo,
+      this.gimbalInnerMaterial,
+    );
+    haloInnerFilament.position.y = -0.04;
+    haloInnerFilament.renderOrder = 2;
+    this.haloFloatGroup.add(haloInnerFilament);
+
+    // 4 sleek cantilevered floor standoffs grounding the floating halo ring with shadow gap
+    const standoffGeo = new BoxGeometry(0.14, 0.018, 0.028);
+    this.disposableGeometries.push(standoffGeo);
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * TAU + Math.PI / 4;
+      const tab = new Mesh(standoffGeo, finMetalMat);
+      tab.position.set(Math.cos(a) * 1.44, 0, Math.sin(a) * 1.44);
+      tab.rotation.y = -a;
+      this.haloFloatGroup.add(tab);
+    }
 
     // 6. Whisper-soft champagne-bronze volumetric mist cone + sparse rising gold photon dust
     const outerConeGeo = new CylinderGeometry(1.74, 0.84, 1.88, 64, 1, true);
@@ -557,13 +696,25 @@ export class HoloProjectorStage {
   }): void {
     this.gimbalOuter.rotation.y = params.gimbalOuterAngle;
     this.gimbalInner.rotation.y = params.gimbalInnerAngle;
+    this.haloFloatGroup.position.y =
+      FLOOR_Y + 0.22 + Math.sin(params.timeSeconds * 1.35) * 0.014;
+    this.haloFloatGroup.rotation.y = params.gimbalOuterAngle * 0.35;
+
+    const beamStyleGain =
+      this.stageStyle === "halo-ring"
+        ? 0.52
+        : this.stageStyle === "monolith"
+          ? 0.78
+          : 1.0;
 
     this.outerBeam.uniforms.uTime.value = params.timeSeconds;
-    this.outerBeam.uniforms.uIntensity.value = params.beamIntensity * 0.72;
+    this.outerBeam.uniforms.uIntensity.value =
+      params.beamIntensity * 0.72 * beamStyleGain;
     this.outerBeam.uniforms.uBuildActive.value = params.buildActive;
 
     this.innerBeam.uniforms.uTime.value = params.timeSeconds * 1.12;
-    this.innerBeam.uniforms.uIntensity.value = params.beamIntensity * 0.56;
+    this.innerBeam.uniforms.uIntensity.value =
+      params.beamIntensity * 0.56 * beamStyleGain;
     this.innerBeam.uniforms.uBuildActive.value = params.buildActive;
 
     this.emitterLens.uniforms.uTime.value = params.timeSeconds;
@@ -578,7 +729,13 @@ export class HoloProjectorStage {
 
     this.caustics.uniforms.uTime.value = params.timeSeconds;
     this.caustics.uniforms.uIntensity.value =
-      Math.min(1.15, (0.78 + params.buildActive * 0.34) * params.beamIntensity * params.stageOpacity);
+      Math.min(
+        1.15,
+        (0.78 + params.buildActive * 0.34) *
+          params.beamIntensity *
+          params.stageOpacity *
+          (this.moodCausticGain / 0.85),
+      );
     this.caustics.uniforms.uBuildActive.value = params.buildActive;
     if (params.modelOffset) {
       this.caustics.uniforms.uModelOffset.value.copy(params.modelOffset);
@@ -589,9 +746,45 @@ export class HoloProjectorStage {
       0.78,
       (0.42 + params.buildActive * 0.24) * pulse,
     );
+    this.monolithSlitMaterial.opacity = Math.min(
+      0.92,
+      (0.66 + params.buildActive * 0.22) * pulse,
+    );
+    this.haloFilamentMaterial.opacity = Math.min(
+      0.95,
+      (0.70 + params.buildActive * 0.24) * pulse,
+    );
 
     this.arcPrimaryMaterial.opacity = 0.30 * params.stageOpacity;
     this.arcAccentMaterial.opacity = 0.54 * params.stageOpacity;
+  }
+
+  /** Switches the physical studio projector architecture cleanly between Emitter, Monolith, and Halo Ring. */
+  public setStageStyle(style: StageStyleId): void {
+    this.stageStyle = style;
+    this.emitterStyleGroup.visible = style === "emitter";
+    this.monolithStyleGroup.visible = style === "monolith";
+    this.haloRingStyleGroup.visible = style === "halo-ring";
+  }
+
+  /** Synchronizes projector caustics, emitter rings, beams, and measurement arcs with the active studio mood. */
+  public setMoodPalette(palette: StudioMoodPalette): void {
+    this.moodCausticGain = palette.causticIntensity;
+    this.caustics.uniforms.uCausticPrimary.value.set(palette.causticPrimary);
+    this.caustics.uniforms.uCausticSecondary.value.set(palette.causticSecondary);
+
+    this.outerBeam.uniforms.uBeamColor.value.set(palette.emitterColor);
+    this.outerBeam.uniforms.uAccentColor.value.set(palette.causticSecondary);
+    this.innerBeam.uniforms.uBeamColor.value.set(palette.softboxKeyTint);
+    this.innerBeam.uniforms.uAccentColor.value.set(palette.causticPrimary);
+
+    this.emitterRingMaterial.color.set(palette.emitterColor);
+    this.monolithSlitMaterial.color.set(palette.emitterColor);
+    this.haloFilamentMaterial.color.set(palette.emitterColor);
+    this.gimbalInnerMaterial.color.set(palette.mirrorAccent);
+    this.tungstenNodeMaterial.color.set(palette.causticPrimary);
+    this.arcPrimaryMaterial.color.set(palette.mirrorAccent);
+    this.arcAccentMaterial.color.set(palette.emitterColor);
   }
 
   public dispose(): void {

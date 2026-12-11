@@ -1,20 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AudioEngine } from "../audio/AudioEngine";
-import { PRESETS, PRESET_BY_ID } from "../constants";
+import {
+  CAMERA_PRESETS,
+  DEFAULT_CUSTOM_SURFACE,
+  OPTICAL_FINISHES,
+  PRESETS,
+  PRESET_BY_ID,
+  STAGE_STYLES,
+  STUDIO_MOODS,
+} from "../constants";
+import { evaluateAeroChallenge } from "../engine/AeroLab";
+import { parseCustomCadFile } from "../engine/CadImporter";
 import { HoloEngine } from "../engine/HoloEngine";
+import { OPTICAL_FINISH_PROFILES } from "../engine/shaders";
+import { shouldIgnoreStageHotkey } from "../engine/StudioCustomizer";
 import type {
+  AeroChallengeEvaluation,
   AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
+  BaselineMetrics,
   BrushHit,
   BrushSettings,
+  CaliperState,
+  CameraPresetId,
+  ControlTab,
+  CustomModelMeta,
   ExportSummary,
   HudToast,
   InteractionMode,
+  OpticalFinishId,
+  PolarSweepResult,
   PresetId,
   RendererStatus,
   SculptTool,
   SlicerSettings,
+  StageStyleId,
+  StudioCustomSurface,
+  StudioMoodId,
   VisualMode,
+  WakeSlicerSettings,
   WindSettings,
 } from "../types";
 import { formatBytes } from "../utils/math";
@@ -50,6 +74,19 @@ const INITIAL_WIND: WindSettings = {
 const INITIAL_SLICER: SlicerSettings = {
   enabled: false,
   layerPercent: 52,
+};
+
+const INITIAL_WAKE_SLICER: WakeSlicerSettings = {
+  enabled: false,
+  station: 0.45,
+};
+
+const INITIAL_CALIPER: CaliperState = {
+  enabled: false,
+  pointA: null,
+  pointB: null,
+  distanceMm: null,
+  deltaMm: null,
 };
 
 const INITIAL_METRICS: AeroMetricsSnapshot = {
@@ -102,6 +139,22 @@ const INITIAL_READOUT: GestureReadout = {
 
 export interface HoloForgeState {
   preset: PresetId;
+  customModel: CustomModelMeta | null;
+  activeTab: ControlTab;
+  opticalFinish: OpticalFinishId;
+  customSurface: StudioCustomSurface;
+  studioMood: StudioMoodId;
+  stageStyle: StageStyleId;
+  cameraPreset: CameraPresetId;
+  turntableActive: boolean;
+  isRecordingClip: boolean;
+  ghostCompare: boolean;
+  baselineMetrics: BaselineMetrics | null;
+  wakeSlicer: WakeSlicerSettings;
+  polarSweep: PolarSweepResult | null;
+  challengeActive: boolean;
+  challengeEval: AeroChallengeEvaluation | null;
+  caliper: CaliperState;
   interactionMode: InteractionMode;
   visualMode: VisualMode;
   brush: BrushSettings;
@@ -148,6 +201,28 @@ export function useHoloForge() {
   const toastIdRef = useRef(0);
 
   const [preset, setPresetState] = useState<PresetId>("drone-wing");
+  const [customModel, setCustomModel] = useState<CustomModelMeta | null>(null);
+  const [activeTab, setActiveTab] = useState<ControlTab>("sculpt");
+  const [opticalFinish, setOpticalFinishState] =
+    useState<OpticalFinishId>("champagne-glass");
+  const [customSurface, setCustomSurfaceState] = useState<StudioCustomSurface>({
+    ...DEFAULT_CUSTOM_SURFACE,
+  });
+  const [studioMood, setStudioMoodState] =
+    useState<StudioMoodId>("golden-atelier");
+  const [stageStyle, setStageStyleState] = useState<StageStyleId>("emitter");
+  const [cameraPreset, setCameraPresetState] = useState<CameraPresetId>("hero");
+  const [turntableActive, setTurntableActive] = useState(false);
+  const [isRecordingClip, setIsRecordingClip] = useState(false);
+  const [ghostCompare, setGhostCompareState] = useState(false);
+  const [baselineMetrics, setBaselineMetrics] =
+    useState<BaselineMetrics | null>(null);
+  const [wakeSlicer, setWakeSlicerState] =
+    useState<WakeSlicerSettings>(INITIAL_WAKE_SLICER);
+  const [polarSweep, setPolarSweep] = useState<PolarSweepResult | null>(null);
+  const [challengeActive, setChallengeActive] = useState(false);
+  const [caliper, setCaliper] = useState<CaliperState>(INITIAL_CALIPER);
+
   const [interactionMode, setInteractionModeState] =
     useState<InteractionMode>("mouse");
   const [visualMode, setVisualModeState] = useState<VisualMode>("hologram");
@@ -204,6 +279,10 @@ export function useHoloForge() {
   visualModeRef.current = visualMode;
   const slicerRef = useRef(slicer);
   slicerRef.current = slicer;
+  const customSurfaceRef = useRef(customSurface);
+  customSurfaceRef.current = customSurface;
+  const opticalFinishRef = useRef(opticalFinish);
+  opticalFinishRef.current = opticalFinish;
 
   const pushToast = useCallback(
     (title: string, detail: string, tone: HudToast["tone"] = "cyan"): void => {
@@ -223,10 +302,258 @@ export function useHoloForge() {
     (nextPreset: PresetId): void => {
       audioRef.current?.playTick();
       setPresetState(nextPreset);
+      setCustomModel(null);
+      setPolarSweep(null);
       engineRef.current?.setPreset(nextPreset);
+      if (engineRef.current) {
+        setBaselineMetrics(engineRef.current.getBaselineMetrics());
+      }
       gestureRef.current?.setCurrentScale(1);
       const meta = PRESET_BY_ID[nextPreset];
       pushToast("PRESET LOADED", `${meta.name} (${meta.code})`, "cyan");
+    },
+    [pushToast],
+  );
+
+  const setOpticalFinish = useCallback(
+    (finishId: OpticalFinishId): void => {
+      audioRef.current?.playTick();
+      const profile = OPTICAL_FINISH_PROFILES[finishId];
+      const nextCustom: StudioCustomSurface = {
+        ...customSurfaceRef.current,
+        customColorEnabled: false,
+        baseTintHex: profile.coreLit,
+        rimAccentHex: profile.rimAccent,
+      };
+      setOpticalFinishState(finishId);
+      setCustomSurfaceState(nextCustom);
+      engineRef.current?.setCustomSurface(nextCustom);
+      engineRef.current?.setOpticalFinish(finishId);
+      const meta = OPTICAL_FINISHES.find((f) => f.id === finishId);
+      if (meta) {
+        pushToast("OPTICAL FINISH", meta.label, "amber");
+      }
+    },
+    [pushToast],
+  );
+
+  const updateCustomSurface = useCallback(
+    (patch: Partial<StudioCustomSurface>): void => {
+      const next: StudioCustomSurface = {
+        ...customSurfaceRef.current,
+        ...patch,
+      };
+      customSurfaceRef.current = next;
+      setCustomSurfaceState(next);
+      engineRef.current?.setCustomSurface(next);
+    },
+    [],
+  );
+
+  const resetCustomSurface = useCallback((): void => {
+    audioRef.current?.playTick();
+    const profile = OPTICAL_FINISH_PROFILES[opticalFinishRef.current];
+    const next: StudioCustomSurface = {
+      ...DEFAULT_CUSTOM_SURFACE,
+      baseTintHex: profile.coreLit,
+      rimAccentHex: profile.rimAccent,
+    };
+    customSurfaceRef.current = next;
+    setCustomSurfaceState(next);
+    engineRef.current?.setCustomSurface(next);
+    pushToast("SURFACE RESET", "Restored calibrated material profile", "cyan");
+  }, [pushToast]);
+
+  const setStudioMood = useCallback(
+    (moodId: StudioMoodId): void => {
+      audioRef.current?.playTick();
+      setStudioMoodState(moodId);
+      engineRef.current?.setStudioMood(moodId);
+      const meta = STUDIO_MOODS.find((m) => m.id === moodId);
+      if (meta) {
+        pushToast("STUDIO WORLD", meta.label, "cyan");
+      }
+    },
+    [pushToast],
+  );
+
+  const setStageStyle = useCallback(
+    (styleId: StageStyleId): void => {
+      audioRef.current?.playTick();
+      setStageStyleState(styleId);
+      engineRef.current?.setStageStyle(styleId);
+      const meta = STAGE_STYLES.find((s) => s.id === styleId);
+      if (meta) {
+        pushToast("PROJECTOR STAGE", meta.label, "amber");
+      }
+    },
+    [pushToast],
+  );
+
+  const setCameraPreset = useCallback(
+    (presetId: CameraPresetId): void => {
+      audioRef.current?.playTick();
+      setCameraPresetState(presetId);
+      engineRef.current?.setCameraPreset(presetId);
+      const meta = CAMERA_PRESETS.find((c) => c.id === presetId);
+      if (meta) {
+        pushToast("CAMERA ANGLE", meta.label, "cyan");
+      }
+    },
+    [pushToast],
+  );
+
+  const toggleTurntable = useCallback((): void => {
+    audioRef.current?.playTick();
+    setTurntableActive((prev) => {
+      const next = !prev;
+      engineRef.current?.setTurntable(next);
+      return next;
+    });
+  }, []);
+
+  const captureSnapshot = useCallback((): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const filename = engine.captureStudioSnapshot();
+      audioRef.current?.playExport();
+      pushToast("HD SNAPSHOT SAVED", filename, "emerald");
+    } catch {
+      pushToast("CAPTURE ERROR", "Unable to export PNG snapshot.", "amber");
+    }
+  }, [pushToast]);
+
+  const recordTurntableClip = useCallback(async (): Promise<void> => {
+    const engine = engineRef.current;
+    if (!engine || isRecordingClip) return;
+    audioRef.current?.playTick();
+    setIsRecordingClip(true);
+    pushToast("RECORDING SHOWREEL", "Capturing 5s cinema turntable clip…", "violet");
+    try {
+      const filename = await engine.recordTurntableClip(5000);
+      audioRef.current?.playExport();
+      pushToast("SHOWREEL SAVED", filename, "emerald");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Turntable capture unavailable.";
+      pushToast("RECORDING UNAVAILABLE", msg, "amber");
+    } finally {
+      setIsRecordingClip(false);
+    }
+  }, [isRecordingClip, pushToast]);
+
+  const toggleGhostCompare = useCallback((): void => {
+    audioRef.current?.playTick();
+    setGhostCompareState((prev) => {
+      const next = !prev;
+      engineRef.current?.setGhostCompare(next);
+      pushToast(
+        "BASELINE GHOST",
+        next ? "Original silhouette superimposed" : "Ghost comparison hidden",
+        "cyan",
+      );
+      return next;
+    });
+  }, [pushToast]);
+
+  const updateWakeSlicer = useCallback(
+    (patch: Partial<WakeSlicerSettings>): void => {
+      setWakeSlicerState((prev) => {
+        const next = { ...prev, ...patch };
+        engineRef.current?.setWakeSlicer(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const toggleWakeSlicer = useCallback((): void => {
+    audioRef.current?.playTick();
+    setWakeSlicerState((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      engineRef.current?.setWakeSlicer(next);
+      pushToast(
+        "WAKE CROSS-SECTION",
+        next.enabled
+          ? "Vortex & pressure slicer plane active"
+          : "Wake slicer plane hidden",
+        "emerald",
+      );
+      return next;
+    });
+  }, [pushToast]);
+
+  const runPolarSweep = useCallback((): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    audioRef.current?.playChime();
+    const result = engine.runPolarSweep();
+    setPolarSweep(result);
+    pushToast(
+      "AOA POLAR SWEEP",
+      `Peak L/D ${result.peakLd.toFixed(2)} at ${result.optimalAoA > 0 ? `+${result.optimalAoA}°` : `${result.optimalAoA}°`} AoA`,
+      "emerald",
+    );
+  }, [pushToast]);
+
+  const toggleChallenge = useCallback((): void => {
+    audioRef.current?.playTick();
+    setChallengeActive((prev) => {
+      const next = !prev;
+      pushToast(
+        "AERO CHALLENGE",
+        next
+          ? "Open-ended engineering targets active"
+          : "Challenge scorecard hidden",
+        "amber",
+      );
+      return next;
+    });
+  }, [pushToast]);
+
+  const toggleCaliper = useCallback((): void => {
+    audioRef.current?.playTick();
+    setCaliper((prev) => {
+      const nextEnabled = !prev.enabled;
+      engineRef.current?.setCaliperEnabled(nextEnabled);
+      pushToast(
+        "3D LASER CALIPER",
+        nextEnabled
+          ? "Click two points on the hologram to measure (mm)"
+          : "Returned to sculpt brush mode",
+        "cyan",
+      );
+      return { ...prev, enabled: nextEnabled };
+    });
+  }, [pushToast]);
+
+  const clearCaliper = useCallback((): void => {
+    audioRef.current?.playTick();
+    engineRef.current?.clearCaliper();
+  }, []);
+
+  const importCadFile = useCallback(
+    async (file: File): Promise<void> => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      try {
+        const imported = await parseCustomCadFile(file);
+        engine.loadCustomGeometry(imported.geometry, imported.meta);
+        setCustomModel(imported.meta);
+        setPolarSweep(null);
+        setBaselineMetrics(engine.getBaselineMetrics());
+        audioRef.current?.playChime();
+        pushToast(
+          "CUSTOM CAD LOADED",
+          `${imported.meta.name} (${imported.meta.triangleCount.toLocaleString()} tris)`,
+          "emerald",
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not parse CAD file.";
+        pushToast("CAD IMPORT ERROR", msg, "amber");
+      }
     },
     [pushToast],
   );
@@ -264,16 +591,16 @@ export function useHoloForge() {
   const setVisualMode = useCallback(
     (mode: VisualMode): void => {
       audioRef.current?.playTick();
+      const nextSlicer: SlicerSettings = {
+        ...slicerRef.current,
+        enabled: mode === "slicer",
+      };
+      visualModeRef.current = mode;
+      slicerRef.current = nextSlicer;
       setVisualModeState(mode);
+      setSlicerState(nextSlicer);
       engineRef.current?.setVisualMode(mode);
-
-      if (mode === "slicer") {
-        setSlicerState((prev) => {
-          const next = { ...prev, enabled: true };
-          engineRef.current?.setSlicer(next);
-          return next;
-        });
-      }
+      engineRef.current?.setSlicer(nextSlicer);
     },
     [],
   );
@@ -293,60 +620,60 @@ export function useHoloForge() {
 
   const toggleSlicer = useCallback((): void => {
     audioRef.current?.playTick();
-    setSlicerState((prev) => {
-      const enabled = !prev.enabled;
-      const next = { ...prev, enabled };
-      engineRef.current?.setSlicer(next);
-      if (enabled) {
-        setVisualModeState("slicer");
-        engineRef.current?.setVisualMode("slicer");
-      } else if (visualModeRef.current === "slicer") {
-        setVisualModeState("hologram");
-        engineRef.current?.setVisualMode("hologram");
-      }
-      pushToast(
-        "SLICER PREVIEW",
-        enabled
-          ? `Layer cross-section active (${next.layerPercent}%)`
-          : "Full hologram restored",
-        "cyan",
-      );
-      return next;
-    });
+    const enabled = !(slicerRef.current.enabled || visualModeRef.current === "slicer");
+    const nextSlicer: SlicerSettings = { ...slicerRef.current, enabled };
+    const nextMode: VisualMode = enabled ? "slicer" : "hologram";
+    slicerRef.current = nextSlicer;
+    visualModeRef.current = nextMode;
+    setSlicerState(nextSlicer);
+    setVisualModeState(nextMode);
+    engineRef.current?.setVisualMode(nextMode);
+    engineRef.current?.setSlicer(nextSlicer);
+    pushToast(
+      "SLICER PREVIEW",
+      enabled
+        ? `Layer cross-section active (${nextSlicer.layerPercent}%)`
+        : "Full hologram restored",
+      "cyan",
+    );
   }, [pushToast]);
 
   const setSlicerLayer = useCallback((layerPercent: number): void => {
-    setSlicerState((prev) => {
-      const next = { ...prev, enabled: true, layerPercent };
-      engineRef.current?.setSlicer(next);
-      return next;
-    });
+    const next: SlicerSettings = {
+      ...slicerRef.current,
+      enabled: true,
+      layerPercent,
+    };
+    slicerRef.current = next;
+    setSlicerState(next);
+    engineRef.current?.setSlicer(next);
   }, []);
 
   const updateWind = useCallback((patch: Partial<WindSettings>): void => {
-    setWindState((prev) => {
-      const next = { ...prev, ...patch };
-      engineRef.current?.setWind(next);
-      audioRef.current?.updateWind(next.enabled, next.speedKmh);
-      return next;
-    });
+    const next: WindSettings = { ...windRef.current, ...patch };
+    windRef.current = next;
+    setWindState(next);
+    engineRef.current?.setWind(next);
+    audioRef.current?.updateWind(next.enabled, next.speedKmh);
   }, []);
 
   const toggleWind = useCallback((): void => {
     audioRef.current?.playTick();
-    setWindState((prev) => {
-      const next = { ...prev, enabled: !prev.enabled };
-      engineRef.current?.setWind(next);
-      audioRef.current?.updateWind(next.enabled, next.speedKmh);
-      pushToast(
-        "WIND TUNNEL",
-        next.enabled
-          ? `Flow active at ${next.speedKmh} km/h (${next.angleOfAttackDeg}° AoA)`
-          : "Airflow emitters standby",
-        "emerald",
-      );
-      return next;
-    });
+    const next: WindSettings = {
+      ...windRef.current,
+      enabled: !windRef.current.enabled,
+    };
+    windRef.current = next;
+    setWindState(next);
+    engineRef.current?.setWind(next);
+    audioRef.current?.updateWind(next.enabled, next.speedKmh);
+    pushToast(
+      "WIND TUNNEL",
+      next.enabled
+        ? `Flow active at ${next.speedKmh} km/h (${next.angleOfAttackDeg}° AoA)`
+        : "Airflow emitters standby",
+      "emerald",
+    );
   }, [pushToast]);
 
   const triggerOptimize = useCallback((): void => {
@@ -621,6 +948,8 @@ export function useHoloForge() {
         }
       },
       onRendererStatus: (status) => setRendererStatus(status),
+      onCaliperChange: (nextCaliper) => setCaliper(nextCaliper),
+      onTurntableChange: (active) => setTurntableActive(active),
     });
 
     engine.setBrush(brushRef.current);
@@ -629,6 +958,7 @@ export function useHoloForge() {
     engine.setVisualMode(visualModeRef.current);
     engineRef.current = engine;
     setMetrics(engine.getMetrics());
+    setBaselineMetrics(engine.getBaselineMetrics());
     setSparkline([...engine.getSparkline()]);
 
     const latestReadout: GestureReadout = { ...INITIAL_READOUT };
@@ -815,33 +1145,30 @@ export function useHoloForge() {
   // Stage hotkeys: W, H, S, Space, Z, Y, L, E, R, F, 1-5
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
 
       const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
-      ) {
+      if (shouldIgnoreStageHotkey(target)) {
         return;
       }
 
       const key = event.key.toLowerCase();
 
-      if (key === " ") {
+      if (event.code === "Space" || key === " ") {
         event.preventDefault();
         actionsRef.current.triggerOptimize();
         return;
       }
 
+      if (event.code === "KeyW" || key === "w") {
+        event.preventDefault();
+        actionsRef.current.toggleWind();
+        return;
+      }
+
       switch (key) {
-        case "w":
-          event.preventDefault();
-          actionsRef.current.toggleWind();
-          break;
         case "h":
           event.preventDefault();
           actionsRef.current.toggleHeatmap();
@@ -894,8 +1221,32 @@ export function useHoloForge() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  const challengeEval = useMemo(
+    () =>
+      challengeActive
+        ? evaluateAeroChallenge(preset, metrics, baselineMetrics)
+        : null,
+    [challengeActive, preset, metrics, baselineMetrics],
+  );
+
   const state: HoloForgeState = {
     preset,
+    customModel,
+    activeTab,
+    opticalFinish,
+    customSurface,
+    studioMood,
+    stageStyle,
+    cameraPreset,
+    turntableActive,
+    isRecordingClip,
+    ghostCompare,
+    baselineMetrics,
+    wakeSlicer,
+    polarSweep,
+    challengeActive,
+    challengeEval,
+    caliper,
     interactionMode,
     visualMode,
     brush,
@@ -933,6 +1284,24 @@ export function useHoloForge() {
     state,
     actions: {
       selectPreset,
+      setActiveTab,
+      setOpticalFinish,
+      updateCustomSurface,
+      resetCustomSurface,
+      setStudioMood,
+      setStageStyle,
+      setCameraPreset,
+      toggleTurntable,
+      captureSnapshot,
+      recordTurntableClip,
+      toggleGhostCompare,
+      updateWakeSlicer,
+      toggleWakeSlicer,
+      runPolarSweep,
+      toggleChallenge,
+      toggleCaliper,
+      clearCaliper,
+      importCadFile,
       setInteractionMode,
       setVisualMode,
       setTool,

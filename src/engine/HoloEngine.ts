@@ -10,6 +10,8 @@ import {
   FrontSide,
   Group,
   HemisphereLight,
+  Line,
+  LineBasicMaterial,
   MOUSE,
   Mesh,
   MeshBasicMaterial,
@@ -22,6 +24,7 @@ import {
   RingGeometry,
   Scene,
   ShaderMaterial,
+  SphereGeometry,
   Spherical,
   SRGBColorSpace,
   Vector2,
@@ -36,38 +39,56 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
-import { PRESET_BY_ID } from "../constants";
+import { DEFAULT_CUSTOM_SURFACE, PRESET_BY_ID } from "../constants";
 import type {
   AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
+  BaselineMetrics,
   BrushHit,
   BrushSettings,
+  CaliperState,
+  CameraPresetId,
+  CustomModelMeta,
   EngineCallbacks,
   ExportSummary,
+  OpticalFinishId,
+  PolarSweepResult,
   PresetId,
   SlicerSettings,
+  StageStyleId,
+  StudioCustomSurface,
+  StudioMoodId,
   VisualMode,
+  WakeSlicerSettings,
   WindSettings,
 } from "../types";
 import { downloadArrayBuffer, sanitiseFilename } from "../utils/download";
 import { clamp, damp, mulberry32 } from "../utils/math";
+import { runAoAPolarSweep } from "./AeroLab";
 import { AeroMetrics } from "./AeroMetrics";
 import { AeroPhysics } from "./AeroPhysics";
+import { computeCaliperMeasurement } from "./CadImporter";
 import { HoloProjectorStage } from "./HoloProjectorStage";
 import { SculptMesh } from "./SculptMesh";
 import {
   createFloorGridMaterial,
+  createGhostCompareMaterial,
   createReticleMaterial,
   createSurfaceMaterials,
   createSymmetryPlaneMaterial,
+  createWakeSlicerMaterial,
   OpticalCinemaShader,
+  type GhostCompareUniforms,
   type ReticleUniforms,
   type SurfaceMaterialBundle,
+  type WakeSlicerUniforms,
 } from "./shaders";
 import { SpatialField } from "./SpatialField";
+import { resolveOpticalSurface } from "./StudioCustomizer";
 import {
   createHardwareMicroTextures,
   createStudioEnvironmentMap,
+  STUDIO_MOOD_PALETTES,
   type HardwareMicroTextures,
 } from "./StudioEnvironment";
 import { WindTunnel } from "./WindTunnel";
@@ -82,6 +103,8 @@ export interface HoloEngineCallbacks extends Partial<EngineCallbacks> {
   onRendererStatus?: (
     status: "initializing" | "ready" | "lost" | "restored",
   ) => void;
+  onCaliperChange?: (state: CaliperState) => void;
+  onTurntableChange?: (active: boolean) => void;
 }
 
 interface HandReticle {
@@ -108,6 +131,21 @@ const DEFAULT_WIND: WindSettings = {
 const DEFAULT_SLICER: SlicerSettings = {
   enabled: false,
   layerPercent: 50,
+};
+
+const DEFAULT_WAKE_SLICER: WakeSlicerSettings = {
+  enabled: false,
+  station: 0.45,
+};
+
+const CAMERA_PRESET_VIEWS: Record<
+  CameraPresetId,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
+  hero: { pos: [4.6, 2.7, 5.1], target: [0, 0, 0] },
+  "mirror-glide": { pos: [4.75, 0.56, 3.35], target: [0, -0.34, 0] },
+  "macro-ribs": { pos: [2.05, 1.38, 2.78], target: [0, 0.04, 0.16] },
+  "aero-plan": { pos: [0.22, 5.95, 0.92], target: [0, 0, 0] },
 };
 
 const NOOP = (): void => undefined;
@@ -159,11 +197,22 @@ export class HoloEngine {
   private readonly sculpt: SculptMesh;
   private readonly hologramBack: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly wireframe: Mesh<BufferGeometry, ShaderMaterial>;
+  private readonly ghostMesh: Mesh<BufferGeometry, ShaderMaterial>;
+  private readonly ghostUniforms: GhostCompareUniforms;
+  private readonly wakeSlicerMesh: Mesh<PlaneGeometry, ShaderMaterial>;
+  private readonly wakeSlicerUniforms: WakeSlicerUniforms;
+  private readonly caliperGroup = new Group();
+  private readonly caliperPinA: Mesh<SphereGeometry, MeshBasicMaterial>;
+  private readonly caliperPinB: Mesh<SphereGeometry, MeshBasicMaterial>;
+  private readonly caliperBeam: Line<BufferGeometry, LineBasicMaterial>;
   private readonly wingSkeleton: WingSkeleton;
   private readonly wingAnimator = new WingHologramAnimator();
   private readonly projectorStage: HoloProjectorStage;
+  private readonly keyLight: DirectionalLight;
+  private readonly rimLight: DirectionalLight;
+  private readonly hemiLight: HemisphereLight;
   private readonly emitterLight: PointLight;
-  private readonly envTarget: WebGLRenderTarget;
+  private readonly envTargets = new Map<StudioMoodId, WebGLRenderTarget>();
   private readonly microTextures: HardwareMicroTextures;
   private readonly spatialField = new SpatialField();
   private readonly metrics = new AeroMetrics();
@@ -188,16 +237,35 @@ export class HoloEngine {
   private specimenMaxY = 0.36;
   private specimenHalfSpan = 1.35;
   private specimenHalfChord = 0.52;
+  private specimenLocalWidthX = 1.1;
 
   private readonly resizeObserver: ResizeObserver;
 
   private preset: PresetId;
+  private customModelMeta: CustomModelMeta | null = null;
   private brush: BrushSettings = { ...DEFAULT_BRUSH };
   private wind: WindSettings = { ...DEFAULT_WIND };
   private slicer: SlicerSettings = { ...DEFAULT_SLICER };
+  private wakeSlicer: WakeSlicerSettings = { ...DEFAULT_WAKE_SLICER };
   private visualMode: VisualMode = "hologram";
+  private opticalFinish: OpticalFinishId = "champagne-glass";
+  private customSurface: StudioCustomSurface = { ...DEFAULT_CUSTOM_SURFACE };
+  private studioMood: StudioMoodId = "golden-atelier";
+  private stageStyle: StageStyleId = "emitter";
+  private skeletonVisibilityMult = 1;
+  private moodEmitterBaseIntensity = 1.85;
+  private ghostCompareEnabled = false;
+  private turntableActive = false;
+  private caliperState: CaliperState = {
+    enabled: false,
+    pointA: null,
+    pointB: null,
+    distanceMm: null,
+    deltaMm: null,
+  };
 
   private currentMetrics: AeroMetricsSnapshot;
+  private baselineMetrics: BaselineMetrics;
   private animationFrame = 0;
   private softwareTimer = 0;
   private previousFrameTime = performance.now();
@@ -231,6 +299,15 @@ export class HoloEngine {
   private introAnim = { active: false, elapsed: 0, duration: 2.8 };
   private readonly introStartCam = new Vector3(7.1, 4.1, 7.8);
   private readonly introEndCam = new Vector3(4.6, 2.7, 5.1);
+  private cameraTween = {
+    active: false,
+    elapsed: 0,
+    duration: 0.95,
+    startPos: new Vector3(),
+    endPos: new Vector3(),
+    startTarget: new Vector3(),
+    endTarget: new Vector3(),
+  };
   private readonly reticleTargets: Record<"left" | "right", Vector3> = {
     left: new Vector3(),
     right: new Vector3(),
@@ -259,6 +336,8 @@ export class HoloEngine {
       onOptimizeProgress: callbacks.onOptimizeProgress ?? NOOP,
       onHistoryChange: callbacks.onHistoryChange ?? NOOP,
       onRendererStatus: callbacks.onRendererStatus ?? NOOP,
+      onCaliperChange: callbacks.onCaliperChange ?? NOOP,
+      onTurntableChange: callbacks.onTurntableChange ?? NOOP,
     };
 
     this.callbacks.onRendererStatus("initializing");
@@ -302,7 +381,7 @@ export class HoloEngine {
     this.controls.rotateSpeed = 0.72;
     this.controls.zoomSpeed = 0.8;
     this.controls.enablePan = false;
-    this.controls.minDistance = 3.8;
+    this.controls.minDistance = 2.4;
     this.controls.maxDistance = 12;
     this.controls.minPolarAngle = 0.22;
     this.controls.maxPolarAngle = Math.PI - 0.22;
@@ -311,6 +390,7 @@ export class HoloEngine {
     this.controls.mouseButtons.MIDDLE = MOUSE.DOLLY;
     this.controls.mouseButtons.RIGHT = MOUSE.ROTATE;
     this.controls.update();
+    this.controls.addEventListener("start", this.handleUserCameraInteract);
 
     if (this.isSoftwareGl) {
       this.renderPass = null;
@@ -337,22 +417,23 @@ export class HoloEngine {
     }
 
     // Procedural HDR studio softbox lightformer reflections + gallery lighting
-    this.envTarget = createStudioEnvironmentMap(this.renderer);
-    this.scene.environment = this.envTarget.texture;
+    const initialEnv = createStudioEnvironmentMap(this.renderer, this.studioMood);
+    this.envTargets.set(this.studioMood, initialEnv);
+    this.scene.environment = initialEnv.texture;
     this.microTextures = createHardwareMicroTextures(
       this.renderer.capabilities.getMaxAnisotropy(),
     );
 
-    const keyLight = new DirectionalLight("#fff6ea", 2.05);
-    keyLight.position.set(3.2, 5.4, 3.6);
-    this.scene.add(keyLight);
+    this.keyLight = new DirectionalLight("#fff6ea", 2.05);
+    this.keyLight.position.set(3.2, 5.4, 3.6);
+    this.scene.add(this.keyLight);
 
-    const rimLight = new DirectionalLight("#ebd0a6", 1.24);
-    rimLight.position.set(-3.8, 3.2, -4.0);
-    this.scene.add(rimLight);
+    this.rimLight = new DirectionalLight("#ebd0a6", 1.24);
+    this.rimLight.position.set(-3.8, 3.2, -4.0);
+    this.scene.add(this.rimLight);
 
-    const hemiLight = new HemisphereLight("#9fb2c8", "#0a0908", 0.78);
-    this.scene.add(hemiLight);
+    this.hemiLight = new HemisphereLight("#9fb2c8", "#0a0908", 0.78);
+    this.scene.add(this.hemiLight);
 
     this.emitterLight = new PointLight("#f6d496", 2.2, 6.6, 1.75);
     this.emitterLight.position.set(0, -1.16, 0);
@@ -377,14 +458,67 @@ export class HoloEngine {
     this.wireframe.scale.setScalar(1.0025);
     this.wireframe.renderOrder = 4;
 
+    const ghostBundle = createGhostCompareMaterial();
+    this.ghostUniforms = ghostBundle.uniforms;
+    this.ghostMesh = new Mesh(
+      this.sculpt.createBaselineGeometryCopy(),
+      ghostBundle.material,
+    );
+    this.ghostMesh.name = "baseline-ghost-mesh";
+    this.ghostMesh.scale.setScalar(1.006);
+    this.ghostMesh.renderOrder = 5;
+    this.ghostMesh.visible = false;
+
+    const pinGeo = new SphereGeometry(0.032, 18, 14);
+    const pinMatA = new MeshBasicMaterial({ color: "#48d6ff" });
+    const pinMatB = new MeshBasicMaterial({ color: "#f6c26b" });
+    this.caliperPinA = new Mesh(pinGeo, pinMatA);
+    this.caliperPinB = new Mesh(pinGeo.clone(), pinMatB);
+    this.caliperPinA.visible = false;
+    this.caliperPinB.visible = false;
+    this.caliperPinA.renderOrder = 12;
+    this.caliperPinB.renderOrder = 12;
+
+    const beamGeo = new BufferGeometry();
+    beamGeo.setAttribute(
+      "position",
+      new Float32ArrayAttribute(new Float32Array(6), 3),
+    );
+    const beamMat = new LineBasicMaterial({
+      color: "#7be2ff",
+      transparent: true,
+      opacity: 0.92,
+      depthTest: false,
+    });
+    this.caliperBeam = new Line(beamGeo, beamMat);
+    this.caliperBeam.visible = false;
+    this.caliperBeam.renderOrder = 12;
+    this.caliperGroup.name = "laser-caliper-group";
+    this.caliperGroup.add(this.caliperPinA, this.caliperPinB, this.caliperBeam);
+
     this.wingSkeleton = new WingSkeleton(preset);
 
     this.modelGroup.name = "holoforge-model-group";
     this.modelGroup.add(this.hologramBack);
     this.modelGroup.add(this.wingSkeleton.group);
     this.modelGroup.add(this.sculpt.mesh);
+    this.modelGroup.add(this.ghostMesh);
+    this.modelGroup.add(this.caliperGroup);
     this.sculpt.mesh.add(this.wireframe);
     this.scene.add(this.modelGroup);
+
+    const wakeBundle = createWakeSlicerMaterial();
+    this.wakeSlicerUniforms = wakeBundle.uniforms;
+    this.wakeSlicerMesh = new Mesh(
+      new PlaneGeometry(3.5, 2.3),
+      wakeBundle.material,
+    );
+    this.wakeSlicerMesh.name = "wake-cross-section-plane";
+    this.wakeSlicerMesh.rotation.y = Math.PI / 2;
+    this.wakeSlicerMesh.position.set(0.85, 0.02, 0);
+    this.wakeSlicerMesh.renderOrder = 6;
+    this.wakeSlicerMesh.visible = false;
+    this.scene.add(this.wakeSlicerMesh);
 
     const gridBundle = createFloorGridMaterial();
     this.floorUniforms = gridBundle.uniforms;
@@ -448,11 +582,15 @@ export class HoloEngine {
     this.currentMetrics = this.metrics.compute({
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
-      realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
+      realWidthMm: this.activeRealWidthMm,
       speedKmh: this.wind.speedKmh,
       angleOfAttackDeg: this.wind.angleOfAttackDeg,
       displayScale: this.currentDisplayScale,
     });
+    this.baselineMetrics = {
+      dragCoefficient: this.currentMetrics.dragCoefficient,
+      liftToDragRatio: this.currentMetrics.liftToDragRatio,
+    };
 
     this.spatialField.build(this.sculpt.currentGeometry);
     this.syncSpecimenStageBounds();
@@ -470,10 +608,25 @@ export class HoloEngine {
     this.animationFrame = requestAnimationFrame(this.animate);
   }
 
+  private get activeRealWidthMm(): number {
+    return this.customModelMeta
+      ? this.customModelMeta.realWidthMm
+      : PRESET_BY_ID[this.preset].realWidthMm;
+  }
+
   private get pixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     return Math.min(window.devicePixelRatio || 1, 1.75);
   }
+
+  private handleUserCameraInteract = (): void => {
+    this.introAnim.active = false;
+    this.cameraTween.active = false;
+    if (this.turntableActive) {
+      this.turntableActive = false;
+      this.callbacks.onTurntableChange(false);
+    }
+  };
 
   private scheduleAfterDraw(callback: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
@@ -762,6 +915,13 @@ export class HoloEngine {
     event.preventDefault();
     event.stopImmediatePropagation();
 
+    // If 3D Laser Caliper mode is active, place optical measurement pin instead of sculpting
+    if (this.caliperState.enabled) {
+      this.placeCaliperPin(hit.localPoint);
+      this.controls.enabled = true;
+      return;
+    }
+
     this.pointerSculpting = true;
     this.activePointerId = event.pointerId;
     this.lastStrokeTime = performance.now();
@@ -877,6 +1037,7 @@ export class HoloEngine {
       0.28,
       (box.max.x - box.min.x) * 0.5,
     );
+    this.specimenLocalWidthX = Math.max(1e-4, box.max.x - box.min.x);
 
     this.projectorStage.setSpecimenBounds(
       this.specimenHalfSpan,
@@ -911,7 +1072,7 @@ export class HoloEngine {
     this.currentMetrics = this.metrics.compute({
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
-      realWidthMm: PRESET_BY_ID[this.preset].realWidthMm,
+      realWidthMm: this.activeRealWidthMm,
       speedKmh: this.wind.speedKmh,
       angleOfAttackDeg: this.wind.angleOfAttackDeg,
       displayScale: this.currentDisplayScale,
@@ -946,6 +1107,35 @@ export class HoloEngine {
       if (t >= 1) {
         this.introAnim.active = false;
       }
+    } else if (this.cameraTween.active) {
+      this.cameraTween.elapsed += deltaSeconds;
+      const t = Math.min(1, this.cameraTween.elapsed / this.cameraTween.duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      this.camera.position.lerpVectors(
+        this.cameraTween.startPos,
+        this.cameraTween.endPos,
+        eased,
+      );
+      this.controls.target.lerpVectors(
+        this.cameraTween.startTarget,
+        this.cameraTween.endTarget,
+        eased,
+      );
+      this.camera.lookAt(this.controls.target);
+      if (t >= 1) {
+        this.cameraTween.active = false;
+      }
+    } else if (this.turntableActive && !this.pointerSculpting) {
+      this.scratchOffset
+        .copy(this.camera.position)
+        .sub(this.controls.target);
+      this.spherical.setFromVector3(this.scratchOffset);
+      this.spherical.theta += deltaSeconds * 0.34;
+      this.scratchOffset.setFromSpherical(this.spherical);
+      this.camera.position
+        .copy(this.controls.target)
+        .add(this.scratchOffset);
+      this.camera.lookAt(this.controls.target);
     }
 
     if (
@@ -1115,6 +1305,35 @@ export class HoloEngine {
     this.surface.uniforms.uBuildActive.value = holoState.buildActive;
     this.surface.uniforms.uBuildY.value = holoState.skinBuildY;
 
+    this.ghostUniforms.uTime.value = timeSeconds;
+    this.ghostUniforms.uFlexAmount.value = holoState.flexAmount;
+    this.ghostUniforms.uFlexSpan.value = holoState.flexSpan;
+
+    if (this.wakeSlicerMesh.visible) {
+      const stationWorldX =
+        this.aeroPhysics.position.x +
+        this.wakeSlicer.station * (this.specimenHalfChord * 2.2 + 0.65);
+      this.wakeSlicerMesh.position.set(
+        stationWorldX,
+        this.aeroPhysics.position.y + 0.02,
+        this.aeroPhysics.position.z,
+      );
+      this.wakeSlicerUniforms.uTime.value = timeSeconds;
+      this.wakeSlicerUniforms.uStationX.value = this.wakeSlicer.station;
+      this.wakeSlicerUniforms.uHalfSpan.value =
+        this.specimenHalfSpan * this.currentDisplayScale;
+      this.wakeSlicerUniforms.uWindSpeed.value = clamp(
+        (this.wind.speedKmh - 20) / 280,
+        0.1,
+        1.2,
+      );
+      this.wakeSlicerUniforms.uAoARad.value =
+        (this.wind.angleOfAttackDeg * Math.PI) / 180;
+      this.wakeSlicerUniforms.uWakeIntensity.value =
+        this.currentMetrics.wakeIntensity;
+      this.wakeSlicerUniforms.uModelCenter.value.copy(this.aeroPhysics.position);
+    }
+
     this.wingSkeleton.update({
       timeSeconds,
       flexAmount: holoState.flexAmount,
@@ -1123,7 +1342,7 @@ export class HoloEngine {
       buildActive: holoState.buildActive,
       ribBuildY: holoState.ribBuildY,
       skinBuildY: holoState.skinBuildY,
-      skeletonOpacity: holoState.skeletonOpacity,
+      skeletonOpacity: holoState.skeletonOpacity * this.skeletonVisibilityMult,
       slicerActive: this.surface.uniforms.uSlicerActive.value,
       slicerHeight: this.surface.uniforms.uSlicerHeight.value,
       groupMatrixWorld: this.modelGroup.matrixWorld,
@@ -1143,7 +1362,8 @@ export class HoloEngine {
       this.specimenHalfSpan * this.currentDisplayScale;
     this.floorUniforms.uBeamIntensity.value = holoState.beamIntensity;
     this.floorUniforms.uWindActive.value = this.windOverlay;
-    this.emitterLight.intensity = 1.85 + holoState.beamIntensity * 1.25;
+    this.emitterLight.intensity =
+      this.moodEmitterBaseIntensity + holoState.beamIntensity * 1.15;
 
     if (
       (this.wind.enabled || this.aeroPhysics.position.lengthSq() > 1e-5) &&
@@ -1212,19 +1432,23 @@ export class HoloEngine {
   }
 
   public setPreset(preset: PresetId): void {
-    if (preset === this.preset || this.disposed) {
+    if ((preset === this.preset && !this.customModelMeta) || this.disposed) {
       return;
     }
 
     this.preset = preset;
+    this.customModelMeta = null;
     this.dissolve = 0;
 
     this.sculpt.loadPreset(preset);
     this.hologramBack.geometry = this.sculpt.currentGeometry;
     this.wireframe.geometry = this.sculpt.currentGeometry;
+    this.refreshGhostBaselineGeometry();
     this.wingSkeleton.loadPreset(preset);
+    this.wingSkeleton.group.visible = true;
     this.syncSpecimenStageBounds();
     this.wingAnimator.triggerBuild(1.05, this.reducedMotion);
+    this.clearCaliper();
 
     this.targetDisplayScale = 1;
     this.currentDisplayScale = 1;
@@ -1238,9 +1462,377 @@ export class HoloEngine {
 
     this.updateSlicerHeight();
     this.refreshMetrics(true);
+    this.baselineMetrics = {
+      dragCoefficient: this.currentMetrics.dragCoefficient,
+      liftToDragRatio: this.currentMetrics.liftToDragRatio,
+    };
     this.callbacks.onDynamics(this.aeroPhysics.getSnapshot());
     this.emitHistoryState();
     this.callbacks.onGeometryChanged();
+  }
+
+  /** Swaps in a user-imported STL/OBJ BufferGeometry wrapped in the live studio optical finish. */
+  public loadCustomGeometry(
+    geometry: BufferGeometry,
+    meta: CustomModelMeta,
+  ): void {
+    if (this.disposed) {
+      geometry.dispose();
+      return;
+    }
+
+    this.customModelMeta = { ...meta };
+    this.dissolve = 0;
+
+    this.sculpt.loadCustomGeometry(geometry);
+    this.hologramBack.geometry = this.sculpt.currentGeometry;
+    this.wireframe.geometry = this.sculpt.currentGeometry;
+    this.refreshGhostBaselineGeometry();
+    this.wingSkeleton.group.visible = false;
+    this.syncSpecimenStageBounds();
+    this.wingAnimator.triggerBuild(1.05, this.reducedMotion);
+    this.clearCaliper();
+
+    this.targetDisplayScale = 1;
+    this.currentDisplayScale = 1;
+    this.modelGroup.scale.setScalar(1);
+    this.aeroPhysics.softenImpulse();
+    this.spatialField.build(this.sculpt.currentGeometry);
+    this.metrics.reset();
+
+    this.updateSlicerHeight();
+    this.refreshMetrics(true);
+    this.baselineMetrics = {
+      dragCoefficient: this.currentMetrics.dragCoefficient,
+      liftToDragRatio: this.currentMetrics.liftToDragRatio,
+    };
+    this.callbacks.onDynamics(this.aeroPhysics.getSnapshot());
+    this.emitHistoryState();
+    this.callbacks.onGeometryChanged();
+  }
+
+  private refreshGhostBaselineGeometry(): void {
+    const oldGeo = this.ghostMesh.geometry;
+    this.ghostMesh.geometry = this.sculpt.createBaselineGeometryCopy();
+    oldGeo.dispose();
+  }
+
+  private applyOpticalAppearance(): void {
+    const resolved = resolveOpticalSurface(
+      this.opticalFinish,
+      this.customSurface,
+    );
+    const u = this.surface.uniforms;
+
+    u.uCoreDark.value.set(resolved.coreDark);
+    u.uCoreLit.value.set(resolved.coreLit);
+    u.uRimBase.value.set(resolved.rimBase);
+    u.uRimAccent.value.set(resolved.rimAccent);
+    u.uRimHot.value.set(resolved.rimHot);
+    u.uBackAbsorb.value.set(resolved.backAbsorb);
+    u.uEdgeColor.value.set(resolved.rimAccent);
+    u.uCoreOpacity.value = resolved.coreOpacity;
+    u.uFrostStrength.value = resolved.frostStrength;
+    u.uWeaveStrength.value = resolved.weaveStrength;
+    u.uAnisoStrength.value = resolved.anisoStrength;
+    u.uForgedStrength.value = resolved.forgedStrength;
+    u.uMetallic.value = resolved.metallic;
+    u.uIridescenceStrength.value = resolved.iridescenceStrength;
+    u.uClearcoatStrength.value = resolved.clearcoatStrength;
+    u.uDispersionStrength.value = resolved.dispersionStrength;
+    u.uGlowStrength.value = resolved.glowStrength;
+    this.skeletonVisibilityMult = resolved.skeletonVisibility;
+  }
+
+  public setOpticalFinish(finishId: OpticalFinishId): void {
+    if (this.disposed) return;
+    this.opticalFinish = finishId;
+    this.applyOpticalAppearance();
+  }
+
+  public setCustomSurface(custom: StudioCustomSurface): void {
+    if (this.disposed) return;
+    this.customSurface = { ...custom };
+    this.applyOpticalAppearance();
+  }
+
+  public setStageStyle(style: StageStyleId): void {
+    if (this.disposed) return;
+    this.stageStyle = style;
+    this.projectorStage.setStageStyle(style);
+  }
+
+  public setStudioMood(moodId: StudioMoodId): void {
+    if (this.disposed) return;
+    this.studioMood = moodId;
+    const palette = STUDIO_MOOD_PALETTES[moodId];
+
+    let env = this.envTargets.get(moodId);
+    if (!env) {
+      env = createStudioEnvironmentMap(this.renderer, moodId);
+      this.envTargets.set(moodId, env);
+    }
+    this.scene.environment = env.texture;
+
+    if (this.scene.fog instanceof FogExp2) {
+      this.scene.fog.color.set(palette.fogColor);
+      this.scene.fog.density = palette.fogDensity;
+    }
+    this.renderer.toneMappingExposure = palette.exposure;
+
+    this.keyLight.color.set(palette.keyColor);
+    this.keyLight.intensity = palette.keyIntensity;
+    this.rimLight.color.set(palette.rimColor);
+    this.rimLight.intensity = palette.rimIntensity;
+    this.hemiLight.color.set(palette.hemiSky);
+    this.hemiLight.groundColor.set(palette.hemiGround);
+    this.hemiLight.intensity = palette.hemiIntensity;
+    this.emitterLight.color.set(palette.emitterColor);
+    this.moodEmitterBaseIntensity = palette.emitterBaseIntensity;
+
+    this.surface.uniforms.uMoodKeyTint.value.set(palette.softboxKeyTint);
+    this.surface.uniforms.uMoodRimTint.value.set(palette.softboxRimTint);
+    this.floorUniforms.uMirrorAccent.value.set(palette.mirrorAccent);
+    this.projectorStage.setMoodPalette(palette);
+  }
+
+  public setCameraPreset(presetId: CameraPresetId): void {
+    if (this.disposed) return;
+    const spec = CAMERA_PRESET_VIEWS[presetId];
+    this.introAnim.active = false;
+    this.turntableActive = false;
+    this.callbacks.onTurntableChange(false);
+
+    if (this.reducedMotion || this.isSoftwareGl) {
+      this.camera.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+      this.controls.target.set(spec.target[0], spec.target[1], spec.target[2]);
+      this.camera.lookAt(this.controls.target);
+      this.controls.update();
+      return;
+    }
+
+    this.cameraTween.active = true;
+    this.cameraTween.elapsed = 0;
+    this.cameraTween.startPos.copy(this.camera.position);
+    this.cameraTween.endPos.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    this.cameraTween.startTarget.copy(this.controls.target);
+    this.cameraTween.endTarget.set(
+      spec.target[0],
+      spec.target[1],
+      spec.target[2],
+    );
+  }
+
+  public setTurntable(enabled: boolean): void {
+    this.turntableActive = enabled;
+    if (enabled) {
+      this.introAnim.active = false;
+      this.cameraTween.active = false;
+    }
+    this.callbacks.onTurntableChange(enabled);
+  }
+
+  public setGhostCompare(enabled: boolean): void {
+    this.ghostCompareEnabled = enabled;
+    this.ghostMesh.visible = enabled;
+  }
+
+  public setWakeSlicer(settings: WakeSlicerSettings): void {
+    this.wakeSlicer = { ...settings };
+    this.wakeSlicerMesh.visible = settings.enabled;
+  }
+
+  public setCaliperEnabled(enabled: boolean): void {
+    this.caliperState = {
+      ...this.caliperState,
+      enabled,
+    };
+    this.caliperGroup.visible =
+      enabled || this.caliperState.pointA !== null;
+    if (enabled) {
+      this.hideBrushHit();
+    }
+    this.callbacks.onCaliperChange({ ...this.caliperState });
+  }
+
+  public clearCaliper(): void {
+    this.caliperPinA.visible = false;
+    this.caliperPinB.visible = false;
+    this.caliperBeam.visible = false;
+    this.caliperState = {
+      enabled: this.caliperState.enabled,
+      pointA: null,
+      pointB: null,
+      distanceMm: null,
+      deltaMm: null,
+    };
+    this.callbacks.onCaliperChange({ ...this.caliperState });
+  }
+
+  private placeCaliperPin(localPoint: Vector3): void {
+    const pt: [number, number, number] = [
+      localPoint.x,
+      localPoint.y,
+      localPoint.z,
+    ];
+
+    // If no A yet or both A & B already placed, start a fresh measurement at A
+    if (!this.caliperState.pointA || this.caliperState.pointB) {
+      this.caliperPinA.position.copy(localPoint);
+      this.caliperPinA.visible = true;
+      this.caliperPinB.visible = false;
+      this.caliperBeam.visible = false;
+      this.caliperGroup.visible = true;
+
+      this.caliperState = {
+        enabled: true,
+        pointA: pt,
+        pointB: null,
+        distanceMm: null,
+        deltaMm: null,
+      };
+      this.callbacks.onCaliperChange({ ...this.caliperState });
+      return;
+    }
+
+    // Place B and compute real-world mm distance & axis deltas
+    this.caliperPinB.position.copy(localPoint);
+    this.caliperPinB.visible = true;
+
+    const a = this.caliperState.pointA;
+    const posAttr = this.caliperBeam.geometry.getAttribute(
+      "position",
+    ) as BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    arr[0] = a[0];
+    arr[1] = a[1];
+    arr[2] = a[2];
+    arr[3] = pt[0];
+    arr[4] = pt[1];
+    arr[5] = pt[2];
+    posAttr.needsUpdate = true;
+    this.caliperBeam.visible = true;
+
+    const measurement = computeCaliperMeasurement(
+      a,
+      pt,
+      this.specimenLocalWidthX,
+      this.activeRealWidthMm,
+      this.currentDisplayScale,
+    );
+
+    this.caliperState = {
+      enabled: true,
+      pointA: a,
+      pointB: pt,
+      distanceMm: measurement.distanceMm,
+      deltaMm: measurement.deltaMm,
+    };
+    this.callbacks.onCaliperChange({ ...this.caliperState });
+  }
+
+  public runPolarSweep(): PolarSweepResult {
+    return runAoAPolarSweep(
+      this.sculpt.currentGeometry,
+      this.activeRealWidthMm,
+      this.wind.speedKmh,
+      this.currentDisplayScale,
+    );
+  }
+
+  public getBaselineMetrics(): BaselineMetrics {
+    return { ...this.baselineMetrics };
+  }
+
+  /** Renders synchronously and downloads a studio-grade PNG snapshot of the live 3D frame. */
+  public captureStudioSnapshot(): string {
+    if (this.isSoftwareGl || !this.composer) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render(0.016);
+    }
+
+    const label = this.customModelMeta
+      ? this.customModelMeta.name
+      : PRESET_BY_ID[this.preset].name;
+    const filename = `HoloForge_${sanitiseFilename(label)}_${this.opticalFinish}.png`;
+    const dataUrl = this.renderer.domElement.toDataURL("image/png");
+
+    const anchor = document.createElement("a");
+    anchor.href = dataUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    return filename;
+  }
+
+  /** Records a smooth 5-second turntable WebM showreel clip directly from the WebGL canvas. */
+  public recordTurntableClip(durationMs = 5000): Promise<string> {
+    const canvas = this.renderer.domElement as HTMLCanvasElement & {
+      captureStream?: (fps?: number) => MediaStream;
+    };
+    if (
+      typeof canvas.captureStream !== "function" ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      return Promise.reject(
+        new Error("Canvas video recording is unavailable in this browser."),
+      );
+    }
+
+    const stream = canvas.captureStream(30);
+    const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+      ? "video/webm;codecs=vp9"
+      : "video/webm";
+    const recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond: 4_500_000,
+    });
+
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        chunks.push(ev.data);
+      }
+    };
+
+    const wasTurntable = this.turntableActive;
+    this.setTurntable(true);
+
+    return new Promise<string>((resolve, reject) => {
+      recorder.onerror = () => {
+        if (!wasTurntable) this.setTurntable(false);
+        reject(new Error("Turntable capture encountered a recording error."));
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (!wasTurntable) this.setTurntable(false);
+
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const label = this.customModelMeta
+          ? this.customModelMeta.name
+          : PRESET_BY_ID[this.preset].name;
+        const filename = `HoloForge_${sanitiseFilename(label)}_Turntable.webm`;
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        resolve(filename);
+      };
+
+      recorder.start(250);
+      window.setTimeout(() => {
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+      }, durationMs);
+    });
   }
 
   public setBrush(brush: BrushSettings): void {
@@ -1269,11 +1861,13 @@ export class HoloEngine {
       this.wireframe.visible = true;
     }
 
-    if (mode === "slicer") {
-      this.slicer.enabled = true;
-    }
+    // Explicitly synchronize slicer flag: exiting Slicer to Holo or Thermal ALWAYS disengages clipping
+    this.slicer = {
+      ...this.slicer,
+      enabled: mode === "slicer",
+    };
 
-    const slicerOn = this.slicer.enabled || mode === "slicer";
+    const slicerOn = this.slicer.enabled;
     this.surface.uniforms.uSlicerActive.value = slicerOn ? 1 : 0;
     this.surface.hologram.side = slicerOn ? DoubleSide : FrontSide;
     this.updateSlicerHeight();
@@ -1297,6 +1891,9 @@ export class HoloEngine {
 
   public setSlicer(settings: SlicerSettings): void {
     this.slicer = { ...settings };
+    if (!settings.enabled && this.visualMode === "slicer") {
+      this.visualMode = "hologram";
+    }
     const slicerOn = settings.enabled || this.visualMode === "slicer";
     this.surface.uniforms.uSlicerActive.value = slicerOn ? 1 : 0;
     this.surface.hologram.side = slicerOn ? DoubleSide : FrontSide;
@@ -1555,8 +2152,10 @@ export class HoloEngine {
       throw new Error("The current geometry has invalid dimensions.");
     }
 
-    const preset = PRESET_BY_ID[this.preset];
-    const millimetresPerUnit = preset.realWidthMm / maxDimension;
+    const exportName = this.customModelMeta
+      ? this.customModelMeta.name
+      : PRESET_BY_ID[this.preset].name;
+    const millimetresPerUnit = this.activeRealWidthMm / maxDimension;
 
     geometry.scale(
       millimetresPerUnit,
@@ -1579,7 +2178,7 @@ export class HoloEngine {
       throw new Error("STLExporter returned an empty binary file.");
     }
 
-    const filename = `HoloForge_${sanitiseFilename(preset.name)}.stl`;
+    const filename = `HoloForge_${sanitiseFilename(exportName)}.stl`;
     const byteLength = downloadArrayBuffer(
       filename,
       result,
@@ -1622,9 +2221,20 @@ export class HoloEngine {
 
     this.resizeObserver.disconnect();
     this.removeEvents();
+    this.controls.removeEventListener("start", this.handleUserCameraInteract);
     this.controls.dispose();
 
     this.sculpt.dispose();
+    this.ghostMesh.geometry.dispose();
+    this.ghostMesh.material.dispose();
+    this.wakeSlicerMesh.geometry.dispose();
+    this.wakeSlicerMesh.material.dispose();
+    this.caliperPinA.geometry.dispose();
+    this.caliperPinA.material.dispose();
+    this.caliperPinB.geometry.dispose();
+    this.caliperPinB.material.dispose();
+    this.caliperBeam.geometry.dispose();
+    this.caliperBeam.material.dispose();
     this.wingSkeleton.dispose();
     this.projectorStage.dispose();
 
@@ -1651,7 +2261,10 @@ export class HoloEngine {
     this.dust.material.dispose();
 
     this.windTunnel.dispose();
-    this.envTarget.dispose();
+    for (const target of this.envTargets.values()) {
+      target.dispose();
+    }
+    this.envTargets.clear();
     this.microTextures.dispose();
 
     this.cinemaPass?.dispose();

@@ -11,6 +11,221 @@ import {
   Vector2,
   Vector3,
 } from "three";
+import type { OpticalFinishId } from "../types";
+
+export interface OpticalFinishProfile {
+  coreDark: string;
+  coreLit: string;
+  rimBase: string;
+  rimAccent: string;
+  rimHot: string;
+  backAbsorb: string;
+  coreOpacity: number;
+  frostStrength: number;
+  weaveStrength: number;
+  anisoStrength: number;
+  forgedStrength: number;
+  metallic: number;
+  iridescenceStrength: number;
+  clearcoatStrength: number;
+  dispersionStrength: number;
+  glowStrength: number;
+  /** Visibility multiplier for internal titanium ribs/spars behind the shell */
+  skeletonVisibility: number;
+}
+
+export const OPTICAL_FINISH_PROFILES: Record<OpticalFinishId, OpticalFinishProfile> = {
+  "champagne-glass": {
+    coreDark: "#080605",
+    coreLit: "#2a1d11",
+    rimBase: "#8a5c2b",
+    rimAccent: "#f2c475",
+    rimHot: "#fff2d6",
+    backAbsorb: "#080503",
+    coreOpacity: 0.54,
+    frostStrength: 1.0,
+    weaveStrength: 0.0,
+    anisoStrength: 0.0,
+    forgedStrength: 0.0,
+    metallic: 0.08,
+    iridescenceStrength: 1.0,
+    clearcoatStrength: 1.0,
+    dispersionStrength: 1.0,
+    glowStrength: 1.0,
+    skeletonVisibility: 1.0,
+  },
+  "smoked-carbon": {
+    coreDark: "#030406",
+    coreLit: "#0d1015",
+    rimBase: "#222933",
+    rimAccent: "#6c788a",
+    rimHot: "#d4dfee",
+    backAbsorb: "#020305",
+    coreOpacity: 0.90,
+    frostStrength: 0.14,
+    weaveStrength: 1.0,
+    anisoStrength: 0.0,
+    forgedStrength: 0.0,
+    metallic: 0.16,
+    iridescenceStrength: 0.18,
+    clearcoatStrength: 0.78,
+    dispersionStrength: 0.24,
+    glowStrength: 0.85,
+    skeletonVisibility: 0.22,
+  },
+  "liquid-chrome": {
+    coreDark: "#0c0f14",
+    coreLit: "#4d5664",
+    rimBase: "#8a99ad",
+    rimAccent: "#dce8f8",
+    rimHot: "#ffffff",
+    backAbsorb: "#090b0f",
+    coreOpacity: 0.90,
+    frostStrength: 0.08,
+    weaveStrength: 0.0,
+    anisoStrength: 0.14,
+    forgedStrength: 0.0,
+    metallic: 0.96,
+    iridescenceStrength: 0.34,
+    clearcoatStrength: 1.55,
+    dispersionStrength: 0.45,
+    glowStrength: 1.08,
+    skeletonVisibility: 0.18,
+  },
+  "sapphire-crystal": {
+    coreDark: "#040b22",
+    coreLit: "#112f74",
+    rimBase: "#2d74e6",
+    rimAccent: "#7cd0ff",
+    rimHot: "#e6f8ff",
+    backAbsorb: "#030a1e",
+    coreOpacity: 0.50,
+    frostStrength: 0.42,
+    weaveStrength: 0.0,
+    anisoStrength: 0.0,
+    forgedStrength: 0.0,
+    metallic: 0.14,
+    iridescenceStrength: 1.24,
+    clearcoatStrength: 1.32,
+    dispersionStrength: 1.65,
+    glowStrength: 1.12,
+    skeletonVisibility: 1.05,
+  },
+  "rose-titanium": {
+    coreDark: "#160c0a",
+    coreLit: "#593026",
+    rimBase: "#c7745e",
+    rimAccent: "#f4b199",
+    rimHot: "#ffe8dc",
+    backAbsorb: "#110806",
+    coreOpacity: 0.84,
+    frostStrength: 0.28,
+    weaveStrength: 0.0,
+    anisoStrength: 1.0,
+    forgedStrength: 0.0,
+    metallic: 0.78,
+    iridescenceStrength: 0.58,
+    clearcoatStrength: 1.15,
+    dispersionStrength: 0.48,
+    glowStrength: 0.98,
+    skeletonVisibility: 0.30,
+  },
+  "emerald-crystal": {
+    coreDark: "#02140d",
+    coreLit: "#0c4f37",
+    rimBase: "#169c6c",
+    rimAccent: "#5ef2b6",
+    rimHot: "#dcfff0",
+    backAbsorb: "#02110b",
+    coreOpacity: 0.52,
+    frostStrength: 0.36,
+    weaveStrength: 0.0,
+    anisoStrength: 0.0,
+    forgedStrength: 0.0,
+    metallic: 0.12,
+    iridescenceStrength: 1.15,
+    clearcoatStrength: 1.36,
+    dispersionStrength: 1.55,
+    glowStrength: 1.14,
+    skeletonVisibility: 1.02,
+  },
+  "aurora-opal": {
+    coreDark: "#0b0f1c",
+    coreLit: "#2d3b59",
+    rimBase: "#7ba7ec",
+    rimAccent: "#f2b8ea",
+    rimHot: "#f4fffd",
+    backAbsorb: "#0a0d1a",
+    coreOpacity: 0.56,
+    frostStrength: 0.68,
+    weaveStrength: 0.0,
+    anisoStrength: 0.0,
+    forgedStrength: 0.0,
+    metallic: 0.22,
+    iridescenceStrength: 1.85,
+    clearcoatStrength: 1.28,
+    dispersionStrength: 1.80,
+    glowStrength: 1.16,
+    skeletonVisibility: 0.92,
+  },
+  "crimson-ruby": {
+    coreDark: "#190307",
+    coreLit: "#681122",
+    rimBase: "#c92440",
+    rimAccent: "#ff6d82",
+    rimHot: "#ffe2e7",
+    backAbsorb: "#140205",
+    coreOpacity: 0.54,
+    frostStrength: 0.40,
+    weaveStrength: 0.0,
+    anisoStrength: 0.0,
+    forgedStrength: 0.0,
+    metallic: 0.16,
+    iridescenceStrength: 0.88,
+    clearcoatStrength: 1.42,
+    dispersionStrength: 1.48,
+    glowStrength: 1.10,
+    skeletonVisibility: 0.95,
+  },
+  "forged-gold-carbon": {
+    coreDark: "#040406",
+    coreLit: "#151412",
+    rimBase: "#826434",
+    rimAccent: "#e8be66",
+    rimHot: "#fff0c8",
+    backAbsorb: "#030304",
+    coreOpacity: 0.91,
+    frostStrength: 0.12,
+    weaveStrength: 0.0,
+    anisoStrength: 0.0,
+    forgedStrength: 1.0,
+    metallic: 0.32,
+    iridescenceStrength: 0.36,
+    clearcoatStrength: 1.24,
+    dispersionStrength: 0.35,
+    glowStrength: 0.96,
+    skeletonVisibility: 0.20,
+  },
+  "cobalt-stealth": {
+    coreDark: "#040812",
+    coreLit: "#132954",
+    rimBase: "#2b5db8",
+    rimAccent: "#6ea7ff",
+    rimHot: "#d8ebff",
+    backAbsorb: "#03060e",
+    coreOpacity: 0.86,
+    frostStrength: 0.62,
+    weaveStrength: 0.0,
+    anisoStrength: 0.72,
+    forgedStrength: 0.0,
+    metallic: 0.58,
+    iridescenceStrength: 0.38,
+    clearcoatStrength: 0.68,
+    dispersionStrength: 0.42,
+    glowStrength: 0.88,
+    skeletonVisibility: 0.28,
+  },
+};
 
 /**
  * Shared GPU aeroelastic wingtip bending curve.
@@ -64,6 +279,24 @@ const SURFACE_COMMON = /* glsl */ `
   uniform float uWindOverlay;
   uniform float uBuildActive;
   uniform float uBuildY;
+  uniform vec3  uCoreDark;
+  uniform vec3  uCoreLit;
+  uniform vec3  uRimBase;
+  uniform vec3  uRimAccent;
+  uniform vec3  uRimHot;
+  uniform vec3  uBackAbsorb;
+  uniform float uCoreOpacity;
+  uniform float uFrostStrength;
+  uniform float uWeaveStrength;
+  uniform float uAnisoStrength;
+  uniform float uForgedStrength;
+  uniform float uMetallic;
+  uniform float uIridescenceStrength;
+  uniform float uClearcoatStrength;
+  uniform float uDispersionStrength;
+  uniform float uGlowStrength;
+  uniform vec3  uMoodKeyTint;
+  uniform vec3  uMoodRimTint;
 
   ${AERO_FLEX_GLSL}
 
@@ -114,57 +347,95 @@ const SURFACE_COMMON = /* glsl */ `
     return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
   }
 
-  // Analytical HDR studio photography softbox reflection dome with crisp negative fill
+  // Procedural 2x2 aerospace twill carbon-fiber weave pattern
+  vec2 carbonTwill2D(vec2 uv) {
+    vec2 cell = floor(uv);
+    vec2 f = fract(uv);
+    float twill = mod(cell.x + cell.y, 4.0);
+    float isWarp = step(twill, 1.5);
+    float strandPos = mix(f.y, f.x, isWarp);
+    float crossPos = mix(f.x, f.y, isWarp);
+    // Cylindrical tow fiber curvature & specular directional sheen
+    float crown = sin(strandPos * 3.14159265) * (0.72 + 0.28 * sin(crossPos * 3.14159265));
+    float sheen = mix(0.36, 1.0, isWarp) * crown;
+    return vec2(crown, sheen);
+  }
+
+  vec2 sampleCarbonTriplanar(vec3 pos, vec3 n) {
+    vec3 w = pow(abs(n), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 1e-4);
+    float scale = 24.0;
+    vec2 xz = carbonTwill2D(pos.xz * scale);
+    vec2 xy = carbonTwill2D(pos.xy * scale);
+    vec2 yz = carbonTwill2D(pos.yz * scale);
+    return xz * w.y + xy * w.z + yz * w.x;
+  }
+
+  // Procedural Forged Aerospace Carbon Composite + 24k Gold Leaf Flakes
+  vec2 sampleForgedGoldComposite(vec3 pos, vec3 viewDir, vec3 n) {
+    vec3 cellA = floor(pos * 13.5);
+    vec3 cellB = floor(pos * 23.0 + vec3(3.7, 7.1, 1.9));
+    float flakeA = hash13(cellA);
+    float flakeB = hash13(cellB);
+    float angleA = flakeA * 6.28318;
+    float strand = 0.5 + 0.5 * sin((pos.x * cos(angleA) + pos.z * sin(angleA)) * 42.0 + flakeB * 6.0);
+    float chipLuminance = mix(0.18, 0.92, flakeA * 0.65 + strand * 0.35);
+    float goldMask = smoothstep(0.84, 0.96, flakeB) * smoothstep(0.32, 0.88, flakeA + abs(dot(n, viewDir)) * 0.32);
+    return vec2(chipLuminance, goldMask);
+  }
+
+  // Analytical HDR studio photography softbox reflection dome with mood-synced lightformers
   vec3 sampleStudioSoftboxes(vec3 R, float gloss) {
     vec3 r = normalize(R);
-    vec3 env = vec3(0.006, 0.006, 0.008);
+    vec3 env = vec3(0.006, 0.006, 0.009);
 
     float sharpness = clamp(gloss / 16.0, 0.0, 1.0);
+    vec3 keyCol = uMoodKeyTint;
+    vec3 rimCol = uMoodRimTint;
 
     // 1. Sleek overhead architectural linear strip softbox (tight cross-axis for luxury negative fill)
-    float stripCross = exp(-pow((r.z - 0.16) * mix(3.4, 7.6, sharpness), 2.0));
+    float stripCross = exp(-pow((r.z - 0.16) * mix(3.4, 7.8, sharpness), 2.0));
     float stripLength = exp(-pow((r.x - 0.08) * mix(1.15, 2.05, sharpness), 2.0));
     float stripMask = stripCross * stripLength * smoothstep(0.32, 0.78, r.y);
-    env += vec3(1.0, 0.96, 0.89) * stripMask * mix(0.68, 1.18, sharpness);
+    env += keyCol * stripMask * mix(0.70, 1.24, sharpness);
 
     // 2. Thin secondary studio key rim bar offset at grazing camber angle
-    float barCross = exp(-pow((r.y - 0.56) * mix(4.6, 9.5, sharpness), 2.0));
+    float barCross = exp(-pow((r.y - 0.56) * mix(4.6, 9.6, sharpness), 2.0));
     float barSpan = exp(-pow((r.x + 0.42) * mix(1.8, 3.2, sharpness), 2.0)) * smoothstep(-0.1, 0.55, r.z);
-    env += vec3(0.98, 0.88, 0.72) * barCross * barSpan * mix(0.32, 0.62, sharpness);
+    env += mix(keyCol, rimCol, 0.42) * barCross * barSpan * mix(0.34, 0.66, sharpness);
 
     // 3. Cool-silver side cyclorama fill panel (authentic studio warm/cool split)
     vec3 coolDir = normalize(vec3(-0.90, 0.24, 0.36));
     float coolLobe = pow(max(dot(r, coolDir), 0.0), mix(4.0, 18.0, sharpness));
-    env += vec3(0.72, 0.84, 0.98) * coolLobe * mix(0.28, 0.44, sharpness);
+    env += mix(vec3(0.72, 0.84, 0.98), keyCol, 0.25) * coolLobe * mix(0.28, 0.46, sharpness);
 
-    // 4. Twin grazing champagne-gold rim softbox strips
+    // 4. Twin grazing studio rim softbox strips
     vec3 rimDirA = normalize(vec3(-0.22, 0.22, -0.95));
     float rimLobeA = pow(max(dot(r, rimDirA), 0.0), mix(5.0, 26.0, sharpness));
-    env += vec3(0.98, 0.76, 0.44) * rimLobeA * mix(0.46, 0.76, sharpness);
+    env += rimCol * rimLobeA * mix(0.46, 0.78, sharpness);
 
     vec3 rimDirB = normalize(vec3(0.92, 0.20, -0.34));
     float rimLobeB = pow(max(dot(r, rimDirB), 0.0), mix(5.0, 22.0, sharpness));
-    env += vec3(0.94, 0.70, 0.40) * rimLobeB * mix(0.32, 0.52, sharpness);
+    env += rimCol * rimLobeB * mix(0.32, 0.54, sharpness);
 
-    // 5. Focused upward warm golden bounce from the obsidian emitter aperture below
+    // 5. Focused upward aperture bounce from the obsidian emitter below
     float underBounce = pow(max(-r.y, 0.0), mix(2.6, 8.5, sharpness));
-    env += vec3(0.96, 0.74, 0.42) * underBounce * 0.34;
+    env += rimCol * underBounce * 0.34;
 
     return env;
   }
 
-  // Belcour-Barla inspired thin-film optical interference (refined Leica/Zeiss champagne-copper-pearl sheen)
+  // Belcour-Barla inspired thin-film optical interference anchored to the active optical finish
   vec3 thinFilmIridescence(float ndotv, float thicknessNm) {
     float nFilm = 1.38;
     float sinTheta2 = max(0.0, 1.0 - ndotv * ndotv);
     float cosThetaT = sqrt(max(1.0 - sinTheta2 / (nFilm * nFilm), 0.02));
     float opd = 2.0 * nFilm * thicknessNm * cosThetaT;
-    // Spectral phase interference tuned to luxury warm-bronze -> rose-copper -> subtle pearl-lavender
     vec3 phase = opd * vec3(0.0155, 0.0188, 0.0226) + vec3(0.35, 1.05, 1.95);
     vec3 spectral = 0.5 + 0.5 * cos(phase);
-    vec3 bronzeAnchor = vec3(0.92, 0.73, 0.44);
-    vec3 pearlAccent = mix(vec3(0.97, 0.62, 0.38), vec3(0.82, 0.76, 0.96), spectral.b);
-    return mix(bronzeAnchor, mix(spectral, pearlAccent, 0.64), 0.72);
+    vec3 anchor = mix(uRimAccent, vec3(0.92, 0.73, 0.44), 0.28);
+    vec3 pearlAccent = mix(uRimAccent, vec3(0.82, 0.78, 0.98), spectral.b);
+    return mix(anchor, mix(spectral, pearlAccent, 0.66), 0.70);
   }
 `;
 
@@ -261,90 +532,135 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     float specSharp = pow(max(dot(normal, halfVec), 0.0), 96.0);
     float specSheen = pow(max(dot(normal, halfVec), 0.0), 18.0);
 
-    // Subtle triplanar micro-frosted optical glass grain + brushed contour sheen
+    // Subtle triplanar micro-frosted optical glass grain + anisotropic brushed titanium + 2x2 carbon twill
     float frostA = valueNoise3(vLocalPosition * 26.0);
     float frostB = valueNoise3(vLocalPosition * 58.0 + vec3(4.1, 1.7, 8.3));
     float frostGrain = frostA * 0.62 + frostB * 0.38;
-    float brushed = 0.94 + 0.06 * sin(vLocalPosition.z * 115.0 + vLocalPosition.x * 18.0);
+    float fineBrush = 0.94 + 0.06 * sin(vLocalPosition.z * 115.0 + vLocalPosition.x * 18.0);
+    float anisoGroove = sin(vLocalPosition.z * 210.0 + frostA * 4.0) * 0.5 + 0.5;
+    float anisoSheen = pow(max(1.0 - abs(dot(normal, normalize(vec3(0.0, 0.25, 0.96)))), 0.0), 3.2);
+    vec2 carbon = uWeaveStrength > 0.01 ? sampleCarbonTriplanar(vLocalPosition, normal) : vec2(0.0);
+    vec2 forged = uForgedStrength > 0.01 ? sampleForgedGoldComposite(vLocalPosition, viewDir, normal) : vec2(0.0);
 
-    // Subtly perturb reflection normal for realistic acid-etched frosted glass diffusion
+    // Perturb reflection normal according to active optical finish (acid-etched frost, carbon tow, forged chips, or brushed grooves)
+    float frostAmt = 0.085 * uFrostStrength;
     vec3 frostOffset = vec3(
-      (frostA - 0.5) * 0.085,
-      (frostB - 0.5) * 0.075,
-      ((frostA - frostB) * 0.5) * 0.085
+      (frostA - 0.5) * frostAmt,
+      (frostB - 0.5) * frostAmt * 0.88,
+      ((frostA - frostB) * 0.5) * frostAmt
     );
+    if (uWeaveStrength > 0.01) {
+      frostOffset += vec3((carbon.x - 0.5) * 0.08, (carbon.y - 0.5) * 0.06, (carbon.x - carbon.y) * 0.07) * uWeaveStrength;
+    }
+    if (uForgedStrength > 0.01) {
+      frostOffset += vec3((forged.x - 0.5) * 0.14, (forged.y - 0.5) * 0.10, (frostA - 0.5) * 0.08) * uForgedStrength;
+    }
+    if (uAnisoStrength > 0.01) {
+      frostOffset += vec3((anisoGroove - 0.5) * 0.055, 0.0, (anisoGroove - 0.5) * 0.025) * uAnisoStrength;
+    }
+
     vec3 frostedNormal = normalize(normal + frostOffset);
     vec3 reflFrosted = reflect(-viewDir, frostedNormal);
     vec3 reflClearcoat = reflect(-viewDir, normal);
 
     // Wrap-around HDR studio softbox reflections (frosted glass body + glossy optical clearcoat)
-    vec3 studioDiffuseRefl = sampleStudioSoftboxes(reflFrosted, 2.8);
-    vec3 studioClearcoat = sampleStudioSoftboxes(reflClearcoat, 15.0);
+    float bodyGloss = mix(2.8, 12.5, uMetallic);
+    vec3 studioDiffuseRefl = sampleStudioSoftboxes(reflFrosted, bodyGloss);
+    vec3 studioClearcoat = sampleStudioSoftboxes(reflClearcoat, 15.4);
 
     // Belcour-Barla thin-film optical shimmer modulated across airfoil curvature
     float filmThickness = 375.0 + 75.0 * frostA + 42.0 * sin(vLocalPosition.z * 2.4 + vLocalPosition.x * 1.9);
     vec3 thinFilm = thinFilmIridescence(ndotv, filmThickness);
 
-    // Half-transparent frosted smoked-obsidian & satin bronze optical glass body (rich studio contrast)
-    vec3 deepCore = vec3(0.032, 0.024, 0.018);
-    vec3 litCore = vec3(0.165, 0.114, 0.068) * brushed;
-    vec3 color = mix(deepCore, litCore, 0.18 + keyLight * 0.62);
-    color += vec3(0.075, 0.088, 0.105) * fillLight * 0.24;
-    // Frosted studio softbox wrap reflection tinted by warm smoked bronze optical absorption
-    color += studioDiffuseRefl * mix(vec3(0.38, 0.28, 0.17), vec3(0.82, 0.70, 0.54), fresnelSoft) * (0.28 + fresnelSoft * 0.40);
+    // Sculpted material body modulated by active optical finish profile
+    vec3 deepCore = uCoreDark;
+    vec3 litCore = uCoreLit * mix(fineBrush, 0.84 + 0.30 * anisoGroove, uAnisoStrength);
+    if (uWeaveStrength > 0.01) {
+      vec3 carbonDark = vec3(0.012, 0.014, 0.018);
+      vec3 carbonTow = vec3(0.11, 0.13, 0.165) * (0.28 + carbon.y * 1.15);
+      litCore = mix(litCore, mix(carbonDark, carbonTow, carbon.x), uWeaveStrength * 0.96);
+    }
+    if (uForgedStrength > 0.01) {
+      vec3 forgedDark = vec3(0.012, 0.013, 0.016);
+      vec3 forgedChip = vec3(0.11, 0.115, 0.128) * (0.35 + forged.x * 0.95);
+      vec3 goldLeaf = vec3(0.96, 0.72, 0.24) * (0.85 + specSheen * 1.15);
+      vec3 compositeBase = mix(forgedDark, forgedChip, forged.x);
+      litCore = mix(litCore, mix(compositeBase, goldLeaf, forged.y), uForgedStrength * 0.96);
+    }
+
+    float compositeDamp = clamp(uWeaveStrength + uForgedStrength * 0.85, 0.0, 1.0);
+    vec3 color = mix(deepCore, litCore, 0.20 + keyLight * 0.66);
+    color += vec3(0.075, 0.088, 0.105) * fillLight * mix(0.24, 0.09, compositeDamp);
+
+    // Metallic mirror body reflection vs smoked glass wrap reflection
+    vec3 glassReflTint = mix(uRimBase * 0.72, mix(uRimAccent, vec3(0.95), 0.35), fresnelSoft);
+    vec3 metalReflTint = mix(uCoreLit * 2.1 + vec3(0.14), uRimHot, 0.42 + fresnelSoft * 0.45);
+    vec3 bodyReflTint = mix(glassReflTint, metalReflTint, uMetallic);
+    float bodyReflGain = mix(0.28 + fresnelSoft * 0.40, 0.74 + fresnelSoft * 0.56, uMetallic) * mix(1.0, 0.34, compositeDamp);
+    color += studioDiffuseRefl * bodyReflTint * bodyReflGain;
+
+    // Anisotropic brushed titanium directional specular ribbon
+    if (uAnisoStrength > 0.01) {
+      color += mix(uRimAccent, uRimHot, 0.5) * anisoSheen * (0.14 + specSheen * 0.46) * (0.65 + 0.35 * anisoGroove) * uAnisoStrength;
+    }
+
     // Crisp optical clearcoat softbox ribbons gliding across curved airfoil camber
-    color += studioClearcoat * (0.20 + fresnel * 0.52 + specSheen * 0.24);
-    // Upward warm champagne aperture bounce from the obsidian projector disc below
-    color += vec3(0.30, 0.21, 0.11) * projectorBounce * 0.22;
+    color += studioClearcoat * (0.18 + fresnel * mix(0.52, 0.30, compositeDamp) + specSheen * 0.24) * uClearcoatStrength * mix(0.72, 1.25, clamp((uGlowStrength - 0.3) / 1.5, 0.0, 1.0));
+    // Carbon twill fiber & forged gold leaf specular sparkle under clearcoat resin
+    if (uWeaveStrength > 0.01) {
+      color += studioClearcoat * (0.04 + carbon.y * 0.44) * (0.25 + specSheen * 0.75) * uWeaveStrength;
+    }
+    if (uForgedStrength > 0.01) {
+      color += vec3(1.0, 0.80, 0.36) * forged.y * (0.26 + specSheen * 0.95 + fresnel * 0.42) * uForgedStrength;
+    }
+
+    // Upward studio emitter aperture bounce from the obsidian projector disc below
+    color += uRimBase * 0.56 * projectorBounce * mix(0.22, 0.10, compositeDamp);
     // Pinpoint studio key specular highlight along camber crest
-    color += vec3(1.0, 0.95, 0.85) * specSharp * 0.72;
+    color += mix(uMoodKeyTint, uRimHot, 0.4) * specSharp * (0.72 + uMetallic * 0.36);
 
     // Ultra-subtle frosted micro-hex etch visible only along grazing curves & active laser build
     float hexTop = hexLattice(vLocalPosition.xz * 14.0);
     float hexSide = hexLattice(vLocalPosition.xy * 14.0);
     float hexPattern = mix(hexSide, hexTop, abs(normal.y));
-    float hexVisibility = 0.006 + fresnelSoft * 0.036 + laserWeaveGlow * 0.34;
-    color += vec3(0.86, 0.68, 0.38) * hexPattern * hexVisibility;
+    float hexVisibility = (0.006 + fresnelSoft * 0.036) * (1.0 - compositeDamp * 0.85) + laserWeaveGlow * 0.34;
+    color += uRimAccent * hexPattern * hexVisibility;
 
     // Quiet architectural CAD chord-station & spanwise hairline divisions
     float spanGrid = 1.0 - smoothstep(0.0, 0.011, abs(fract(vLocalPosition.z * 5.0 + 0.5) - 0.5));
     float chordGrid = 1.0 - smoothstep(0.0, 0.011, abs(fract(vLocalPosition.x * 5.0 + 0.5) - 0.5));
     float cadGrid = max(spanGrid, chordGrid);
-    color += vec3(0.88, 0.70, 0.42) * cadGrid * (0.014 + fresnelSoft * 0.044);
+    color += uRimAccent * cadGrid * (0.012 + fresnelSoft * 0.038) * mix(1.0, 0.45, compositeDamp);
 
-    // Liquid champagne-gold Fresnel silhouette fused with Belcour-Barla thin-film optical shimmer
-    vec3 smokedBronze = vec3(0.54, 0.36, 0.17);
-    vec3 champagneGold = vec3(0.95, 0.77, 0.46);
-    vec3 paleChampagne = vec3(1.0, 0.95, 0.84);
-    vec3 copperGlint = vec3(0.96, 0.54, 0.26);
-
-    vec3 rimColor = mix(smokedBronze, champagneGold, fresnel);
-    rimColor = mix(rimColor, thinFilm, 0.38 + fresnelSoft * 0.34);
-    rimColor = mix(rimColor, paleChampagne, razorRim * 0.68);
+    // Fresnel silhouette fused with Belcour-Barla thin-film optical shimmer
+    vec3 rimColor = mix(uRimBase, uRimAccent, fresnel);
+    rimColor = mix(rimColor, thinFilm, clamp((0.36 + fresnelSoft * 0.34) * uIridescenceStrength, 0.0, 0.94));
+    rimColor = mix(rimColor, uRimHot, razorRim * 0.68);
     float prismEdge = razorRim * smoothstep(0.32, 0.96, keyLight + rimLight * 0.55);
-    color += rimColor * (fresnelSoft * 0.22 + fresnel * 0.62 + razorRim * 0.64);
+    float rimWeight = mix(1.0, 0.44, compositeDamp) * uGlowStrength;
+    color += rimColor * (fresnelSoft * 0.22 + fresnel * 0.62 + razorRim * 0.64) * rimWeight;
 
     // Whisper-thin IOR chromatic edge dispersion along the sharpest silhouette rim
     vec3 edgeDispersion = vec3(
       pow(max(1.0 - ndotv, 1e-4), 4.5) * 0.20,
       pow(max(1.0 - ndotv, 1e-4), 5.3) * 0.14,
       pow(max(1.0 - ndotv, 1e-4), 6.2) * 0.18
-    );
+    ) * uDispersionStrength * uGlowStrength;
     color += edgeDispersion * (0.58 + keyLight * 0.65);
-    color += mix(copperGlint, thinFilm, 0.55) * prismEdge * 0.34;
-    color += vec3(0.72, 0.56, 0.36) * pow(max(rimLight, 1e-4), 3.0) * 0.24;
+    color += mix(uRimAccent, thinFilm, 0.55) * prismEdge * 0.34 * max(0.35, uIridescenceStrength) * uGlowStrength;
+    color += uRimBase * pow(max(rimLight, 1e-4), 3.0) * 0.32 * uGlowStrength;
 
-    // Minimalist micro-scan sheen + gentle root-to-tip warm champagne telemetry shimmer
+    // Minimalist micro-scan sheen + gentle root-to-tip optical telemetry shimmer
     float fineScan = sin((vWorldPosition.y * uScanDensity * 1.45) - uTime * uScanSpeed * 1.1);
     fineScan = smoothstep(0.88, 1.0, fineScan);
-    color += vec3(0.90, 0.72, 0.44) * fineScan * (0.012 + fresnel * 0.022);
+    color += uRimAccent * fineScan * (0.012 + fresnel * 0.022);
 
     float spanPulsePos = fract(uTime * 0.22) * 1.85;
     float spanPulse = exp(-pow((abs(vLocalPosition.z) - spanPulsePos) * 9.5, 2.0));
-    color += mix(champagneGold, thinFilm, 0.38) * spanPulse * (0.08 + fresnelSoft * 0.16);
+    color += mix(uRimAccent, thinFilm, 0.38 * uIridescenceStrength) * spanPulse * (0.07 + fresnelSoft * 0.15);
 
     float verticalSweep = smoothstep(0.993, 1.0, sin(vWorldPosition.y * 2.1 - uTime * 0.78));
-    color += mix(champagneGold, copperGlint, 0.45) * verticalSweep * 0.22;
+    color += mix(uRimAccent, uRimHot, 0.35) * verticalSweep * 0.20;
 
     // Automatic Live Aerodynamic Pressure & Drag Boundary Layer Glow when Wind Tunnel is Active
     float aeroAlphaBoost = 0.0;
@@ -381,19 +697,19 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
       aeroAlphaBoost = maskWeight * 0.12 * uWindOverlay;
     }
 
-    // Half-transparent frosted obsidian-bronze shell (~52% center rising smoothly to crisp optical rims)
-    float coreAlpha = uOpacity * (0.54 + (frostGrain - 0.5) * 0.04);
-    float edgeAlpha = mix(coreAlpha, 0.93, clamp(pow(fresnelSoft, 1.18) * 0.72 + razorRim * 0.48 + specSharp * 0.20, 0.0, 1.0));
-    float alpha = clamp(edgeAlpha + cadGrid * 0.025 + spanPulse * 0.035 + aeroAlphaBoost, 0.0, 0.95);
+    // Finish-calibrated translucency (half-transparent glass vs satin opaque carbon/chrome/titanium)
+    float coreAlpha = uOpacity * (uCoreOpacity + (frostGrain - 0.5) * 0.04 * uFrostStrength);
+    float edgeAlpha = mix(coreAlpha, 0.96, clamp(pow(fresnelSoft, 1.18) * 0.72 + razorRim * 0.48 + specSharp * 0.20, 0.0, 1.0));
+    float alpha = clamp(edgeAlpha + cadGrid * 0.025 + spanPulse * 0.035 + aeroAlphaBoost, 0.0, 0.98);
 
-    // Climbing laser assembly weave band illumination (warm champagne bronze + pale gold edge)
+    // Climbing laser assembly weave band illumination
     if (uBuildActive > 0.005) {
-      vec3 laserHot = vec3(1.0, 0.95, 0.82);
-      vec3 laserCopper = vec3(0.96, 0.56, 0.22);
-      vec3 laserBronze = vec3(0.88, 0.66, 0.34);
-      color += laserBronze * (0.14 + hexPattern * 0.50) * laserWeaveGlow;
-      color += mix(laserCopper, laserHot, laserEdgeGlow) * laserEdgeGlow * 1.48;
-      alpha = clamp(alpha + laserEdgeGlow * 0.50 + laserWeaveGlow * 0.12, 0.0, 0.92);
+      vec3 laserHot = uRimHot;
+      vec3 laserAccent = uRimAccent;
+      vec3 laserBase = uRimBase;
+      color += laserBase * (0.14 + hexPattern * 0.50) * laserWeaveGlow;
+      color += mix(laserAccent, laserHot, laserEdgeGlow) * laserEdgeGlow * 1.48;
+      alpha = clamp(alpha + laserEdgeGlow * 0.50 + laserWeaveGlow * 0.12, 0.0, 0.95);
     }
 
     color = applyOverlays(color, alpha);
@@ -415,7 +731,7 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * Inner backface smoked-amber optical glass depth pass rendered behind internal ribs/spars.
+ * Inner backface optical glass depth pass rendered behind internal ribs/spars.
  * Provides Beer-Lambert optical wall absorption and internal volume depth from every camera angle.
  */
 const HOLOGRAM_BACKFACE_FRAGMENT = /* glsl */ `
@@ -448,11 +764,8 @@ const HOLOGRAM_BACKFACE_FRAGMENT = /* glsl */ `
     vec3 refl = reflect(-viewDir, normal);
     vec3 innerBounce = sampleStudioSoftboxes(refl, 2.0);
 
-    // Deep smoked-obsidian & warm amber Beer-Lambert optical wall absorption
-    vec3 absorbedAmber = vec3(0.030, 0.019, 0.011);
-    vec3 innerRim = vec3(0.42, 0.28, 0.14);
-    vec3 color = absorbedAmber + innerBounce * vec3(0.18, 0.13, 0.08) + innerRim * innerFresnel * 0.28;
-    float alpha = clamp(uOpacity * (0.18 + innerFresnel * 0.22), 0.0, 0.44);
+    vec3 color = uBackAbsorb + innerBounce * (uRimBase * 0.34) + uRimBase * innerFresnel * 0.34;
+    float alpha = clamp(uOpacity * (0.18 + innerFresnel * 0.22) * clamp(1.25 - uMetallic * 0.45, 0.45, 1.1), 0.0, 0.48);
 
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
@@ -539,9 +852,28 @@ export interface SurfaceUniforms {
   uFlexSpan: { value: number };
   uBuildActive: { value: number };
   uBuildY: { value: number };
+  uCoreDark: { value: Color };
+  uCoreLit: { value: Color };
+  uRimBase: { value: Color };
+  uRimAccent: { value: Color };
+  uRimHot: { value: Color };
+  uBackAbsorb: { value: Color };
+  uCoreOpacity: { value: number };
+  uFrostStrength: { value: number };
+  uWeaveStrength: { value: number };
+  uAnisoStrength: { value: number };
+  uForgedStrength: { value: number };
+  uMetallic: { value: number };
+  uIridescenceStrength: { value: number };
+  uClearcoatStrength: { value: number };
+  uDispersionStrength: { value: number };
+  uGlowStrength: { value: number };
+  uMoodKeyTint: { value: Color };
+  uMoodRimTint: { value: Color };
 }
 
 function createSurfaceUniforms(): SurfaceUniforms {
+  const def = OPTICAL_FINISH_PROFILES["champagne-glass"];
   return {
     uTime: { value: 0 },
     uOpacity: { value: 0.90 },
@@ -567,6 +899,24 @@ function createSurfaceUniforms(): SurfaceUniforms {
     uFlexSpan: { value: 1.35 },
     uBuildActive: { value: 0 },
     uBuildY: { value: 4.0 },
+    uCoreDark: { value: new Color(def.coreDark) },
+    uCoreLit: { value: new Color(def.coreLit) },
+    uRimBase: { value: new Color(def.rimBase) },
+    uRimAccent: { value: new Color(def.rimAccent) },
+    uRimHot: { value: new Color(def.rimHot) },
+    uBackAbsorb: { value: new Color(def.backAbsorb) },
+    uCoreOpacity: { value: def.coreOpacity },
+    uFrostStrength: { value: def.frostStrength },
+    uWeaveStrength: { value: def.weaveStrength },
+    uAnisoStrength: { value: def.anisoStrength },
+    uForgedStrength: { value: def.forgedStrength },
+    uMetallic: { value: def.metallic },
+    uIridescenceStrength: { value: def.iridescenceStrength },
+    uClearcoatStrength: { value: def.clearcoatStrength },
+    uDispersionStrength: { value: def.dispersionStrength },
+    uGlowStrength: { value: def.glowStrength },
+    uMoodKeyTint: { value: new Color("#fff5e3") },
+    uMoodRimTint: { value: new Color("#f5c270") },
   };
 }
 
@@ -1642,6 +1992,7 @@ const GRID_FRAGMENT = /* glsl */ `
   uniform float uModelSpan;
   uniform float uBeamIntensity;
   uniform float uWindActive;
+  uniform vec3  uMirrorAccent;
 
   varying vec2 vUv;
   varying vec3 vWorldPosition;
@@ -1692,21 +2043,18 @@ const GRID_FRAGMENT = /* glsl */ `
     // 2. Refined roughness-blurred mirrored reflection of the glowing emitter & floating hologram silhouette
     vec2 p = vWorldPosition.xz;
     float plinthR = length(p);
-    // Warm golden glow hugging the obsidian projector collar across the dark mirror floor
     float apertureMirror = exp(-pow((plinthR - 1.56) * 1.15, 2.0)) * smoothstep(1.38, 1.62, plinthR);
     float broadAura = exp(-plinthR * plinthR * 0.16) * smoothstep(1.36, 1.88, plinthR);
 
-    // Elongated elliptical soft mirror reflection of the floating wing silhouette (tracks model offset & span)
     vec2 modelP = p - uModelOffset.xz * 1.15;
     float spanAxis = max(uModelSpan * 1.12, 0.85);
     float wingEllipse = length(vec2(modelP.x / 0.88, modelP.y / spanAxis));
     float wingMirror = exp(-wingEllipse * wingEllipse * 1.55) * smoothstep(1.44, 1.92, plinthR);
     float shimmer = 0.88 + 0.12 * satinGrain;
 
-    vec3 champagneRefl = vec3(0.84, 0.62, 0.32) * (apertureMirror * 0.20 + broadAura * 0.08 + wingMirror * 0.16)
+    vec3 accentRefl = uMirrorAccent * (apertureMirror * 0.20 + broadAura * 0.08 + wingMirror * 0.16)
       * uBeamIntensity * shimmer * (0.52 + floorFresnel * 0.70);
 
-    // Subtle cool cyan/emerald reflection tint on the dark mirror floor when Wind Tunnel is active
     vec3 windMirrorTint = vec3(0.06, 0.38, 0.58) * broadAura * uWindActive * (0.12 + floorFresnel * 0.24) * shimmer;
 
     // 3. Grounded ambient contact-occlusion shadow ring beneath the heavy obsidian plinth
@@ -1730,11 +2078,9 @@ const GRID_FRAGMENT = /* glsl */ `
     float brushBeacon = uBrushActive * (1.0 - smoothstep(0.0, 1.65, brushDist)) * 0.42;
 
     float etchStrength = rings * 0.32 + spokes * 0.11 + cardinals * 0.28 + brushBeacon;
-    vec3 champagneEtch = vec3(0.82, 0.64, 0.36);
-    vec3 etchColor = mix(uColor, champagneEtch, clamp(cardinals * 0.48 + brushBeacon, 0.0, 0.85)) * etchStrength * 0.34;
+    vec3 etchColor = mix(uColor, uMirrorAccent, clamp(cardinals * 0.48 + brushBeacon, 0.0, 0.85)) * etchStrength * 0.34;
 
-    vec3 color = obsidianBase + studioRefl * (0.38 + floorFresnel * 0.88) + champagneRefl + windMirrorTint + etchColor;
-    // Deepen immediate plinth contact seam for solid physical weight
+    vec3 color = obsidianBase + studioRefl * (0.38 + floorFresnel * 0.88) + accentRefl + windMirrorTint + etchColor;
     color *= (1.0 - aoRing * 0.62);
 
     float edgeFade = 1.0 - smoothstep(0.32, 0.98, radial);
@@ -1758,6 +2104,7 @@ export interface GridUniforms {
   uModelSpan: { value: number };
   uBeamIntensity: { value: number };
   uWindActive: { value: number };
+  uMirrorAccent: { value: Color };
 }
 
 export function createFloorGridMaterial(): {
@@ -1776,6 +2123,7 @@ export function createFloorGridMaterial(): {
     uModelSpan: { value: 1.35 },
     uBeamIntensity: { value: 1 },
     uWindActive: { value: 0 },
+    uMirrorAccent: { value: new Color("#d69e52") },
   };
 
   const material = new ShaderMaterial({
@@ -1812,6 +2160,8 @@ const CAUSTICS_FRAGMENT = /* glsl */ `
   uniform float uIntensity;
   uniform float uBuildActive;
   uniform vec3  uModelOffset;
+  uniform vec3  uCausticPrimary;
+  uniform vec3  uCausticSecondary;
 
   varying vec2 vUv;
   varying vec3 vWorldPosition;
@@ -1855,23 +2205,17 @@ const CAUSTICS_FRAGMENT = /* glsl */ `
     vec2 p = vWorldPosition.xz - uModelOffset.xz * 0.42;
     float t = uTime * 0.48;
 
-    // Fine dual-octave optical glass prism caustics with organic lens-refraction shimmer
     float c1 = causticVoronoi(p * 2.45 + vec2(t * 0.12, -t * 0.08), t);
     float c2 = causticVoronoi(p * 4.15 - vec2(t * 0.09, t * 0.14), t * 1.24 + 1.7);
     float web = clamp(c1 * 0.58 + c2 * 0.44 + c1 * c2 * 0.92, 0.0, 1.4);
     web = pow(web, 1.85);
 
-    // Focused annular optical caustic halo hugging the obsidian projector base
     float innerFade = smoothstep(0.46, 0.58, r);
     float outerFade = pow(1.0 - smoothstep(0.58, 1.0, r), 1.45);
     float envelope = innerFade * outerFade;
 
-    // Delicate warm champagne-gold refractive filaments with subtle copper dispersion
-    vec3 warmGold = vec3(0.88, 0.64, 0.30);
-    vec3 copperTint = vec3(0.94, 0.50, 0.22);
-    vec3 paleCore = vec3(1.0, 0.93, 0.78);
-
-    vec3 color = mix(warmGold, copperTint, clamp(c2 * 0.42, 0.0, 1.0));
+    vec3 paleCore = mix(uCausticPrimary, vec3(1.0), 0.72);
+    vec3 color = mix(uCausticPrimary, uCausticSecondary, clamp(c2 * 0.42, 0.0, 1.0));
     color = mix(color, paleCore, smoothstep(0.52, 1.15, web));
 
     float strength = web * envelope * uIntensity * (0.145 + uBuildActive * 0.12);
@@ -1890,6 +2234,8 @@ export interface CausticsUniforms {
   uIntensity: { value: number };
   uBuildActive: { value: number };
   uModelOffset: { value: Vector3 };
+  uCausticPrimary: { value: Color };
+  uCausticSecondary: { value: Color };
 }
 
 export function createCausticsMaterial(): {
@@ -1901,6 +2247,8 @@ export function createCausticsMaterial(): {
     uIntensity: { value: 0.85 },
     uBuildActive: { value: 0 },
     uModelOffset: { value: new Vector3() },
+    uCausticPrimary: { value: new Color("#e0a34d") },
+    uCausticSecondary: { value: new Color("#f08038") },
   };
 
   const material = new ShaderMaterial({
@@ -2109,3 +2457,243 @@ export function createSymmetryPlaneMaterial(): {
 }
 
 export const SHADER_RESOLUTION_HINT = new Vector2(1920, 1080);
+
+/**
+ * Architectural translucent cyan-platinum Fresnel ghost silhouette for Before/After sculpt comparison.
+ */
+const GHOST_COMPARE_VERTEX = /* glsl */ `
+  ${AERO_FLEX_GLSL}
+
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+  varying vec3 vLocalPosition;
+
+  void main() {
+    vLocalPosition = position;
+    vec3 flexedPos = position;
+    flexedPos.y += aeroFlexY(position.z);
+    vec3 flexedNormal = aeroFlexNormal(normal, position.z);
+    vec4 worldPosition = modelMatrix * vec4(flexedPos, 1.0);
+    vWorldNormal = normalize(mat3(modelMatrix) * flexedNormal);
+    vViewDirection = normalize(cameraPosition - worldPosition.xyz);
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const GHOST_COMPARE_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3  uColor;
+
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDirection;
+  varying vec3 vLocalPosition;
+
+  void main() {
+    float ndotv = clamp(abs(dot(normalize(vWorldNormal), normalize(vViewDirection))), 0.0, 1.0);
+    float fresnel = pow(max(1.0 - ndotv, 1e-4), 2.2);
+    float contour = 1.0 - smoothstep(0.0, 0.014, abs(fract(vLocalPosition.z * 4.5 + 0.5) - 0.5));
+    float chord = 1.0 - smoothstep(0.0, 0.014, abs(fract(vLocalPosition.x * 4.5 + 0.5) - 0.5));
+    float grid = max(contour, chord);
+    float scan = smoothstep(0.92, 1.0, sin(vLocalPosition.x * 16.0 - uTime * 2.4));
+
+    vec3 col = mix(uColor, vec3(0.86, 0.96, 1.0), fresnel * 0.55 + scan * 0.25);
+    float alpha = (fresnel * 0.42 + grid * 0.16 + scan * 0.08 + 0.04) * uOpacity;
+    if (alpha < 0.006) {
+      discard;
+    }
+
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.52));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface GhostCompareUniforms {
+  uTime: { value: number };
+  uOpacity: { value: number };
+  uColor: { value: Color };
+  uFlexAmount: { value: number };
+  uFlexSpan: { value: number };
+}
+
+export function createGhostCompareMaterial(): {
+  material: ShaderMaterial;
+  uniforms: GhostCompareUniforms;
+} {
+  const uniforms: GhostCompareUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.78 },
+    uColor: { value: new Color("#48c8f5") },
+    uFlexAmount: { value: 0 },
+    uFlexSpan: { value: 1.35 },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: GHOST_COMPARE_VERTEX,
+    fragmentShader: GHOST_COMPARE_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    wireframe: false,
+  });
+  material.name = "baseline-ghost-compare";
+
+  return { material, uniforms };
+}
+
+/**
+ * Interactive Aerodynamic Wake Cross-Section Slicer Plane (perpendicular to X airflow).
+ * Visualizes live velocity isolines, upper-surface suction lobe, lower compression pocket,
+ * downwash deflection, and counter-rotating swirling wingtip vortices at ±halfSpan.
+ */
+const WAKE_SLICER_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vWorldPosition;
+
+  void main() {
+    vUv = uv;
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const WAKE_SLICER_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uStationX;
+  uniform float uHalfSpan;
+  uniform float uWindSpeed;
+  uniform float uAoARad;
+  uniform float uWakeIntensity;
+  uniform vec3  uModelCenter;
+
+  varying vec2 vUv;
+  varying vec3 vWorldPosition;
+
+  void main() {
+    // Local plane coordinates centered on the floating wing
+    float z = vWorldPosition.z - uModelCenter.z;
+    float y = vWorldPosition.y - uModelCenter.y;
+
+    // Frame border & precision optical ruler bezel
+    vec2 edgeDist = min(vUv, 1.0 - vUv);
+    float borderLine = 1.0 - smoothstep(0.002, 0.008, min(edgeDist.x, edgeDist.y));
+    float cornerTicks = (1.0 - smoothstep(0.0, 0.015, min(edgeDist.x, edgeDist.y)))
+      * step(0.86, max(abs(vUv.x - 0.5) * 2.0, abs(vUv.y - 0.5) * 2.0));
+
+    // Machined optical telemetry reticle grid
+    float gridZ = 1.0 - smoothstep(0.0, 0.010, abs(fract(z * 2.5 + 0.5) - 0.5));
+    float gridY = 1.0 - smoothstep(0.0, 0.010, abs(fract(y * 2.5 + 0.5) - 0.5));
+    float datumGrid = max(gridZ, gridY) * 0.14;
+
+    // Downstream wake factor (0 upstream of leading edge, ramping to 1 across trailing wake)
+    float downstream = smoothstep(-0.85, 0.45, uStationX);
+    float chordZone = exp(-pow(uStationX * 1.15, 2.0));
+    float safeSpan = max(uHalfSpan, 0.65);
+    float spanMask = smoothstep(safeSpan * 1.25, safeSpan * 0.55, abs(z));
+
+    // Downwash deflection of wake center behind wing
+    float downwashY = -downstream * (0.08 + max(uAoARad, 0.0) * 0.72) * (0.6 + 0.4 * uWakeIntensity);
+    float wakeY = y - downwashY;
+
+    // Upper suction emerald lobe + lower compression amber pocket near chord
+    float suctionLobe = exp(-pow((wakeY - 0.20) * 3.8, 2.0)) * spanMask * (0.45 + chordZone * 0.55);
+    float compressLobe = exp(-pow((wakeY + 0.18) * 4.4, 2.0)) * spanMask * (0.35 + chordZone * 0.65);
+
+    // Turbulent momentum-deficit wake sheet directly behind trailing edge
+    float wakeSheet = exp(-pow(wakeY * mix(4.6, 2.8, downstream), 2.0)) * spanMask * downstream;
+    float wakeRipples = 0.5 + 0.5 * sin(z * 9.5 + wakeY * 14.0 - uTime * (2.6 + uWindSpeed * 3.4));
+
+    // Counter-rotating wingtip vortex cores at z = ±safeSpan
+    vec2 pLeft = vec2(z + safeSpan * 0.94, wakeY - 0.03);
+    vec2 pRight = vec2(z - safeSpan * 0.94, wakeY - 0.03);
+    float rL = length(pLeft);
+    float rR = length(pRight);
+    float aL = atan(pLeft.y, pLeft.x);
+    float aR = atan(pRight.y, pRight.x);
+
+    float spinRate = uTime * (2.2 + uWindSpeed * 4.2);
+    float swirlL = 0.5 + 0.5 * sin(aL * 3.0 - rL * 18.0 + spinRate);
+    float swirlR = 0.5 + 0.5 * sin(-aR * 3.0 - rR * 18.0 + spinRate);
+
+    float ringL = exp(-pow((rL - 0.20) * 6.8, 2.0)) * (0.45 + 0.55 * swirlL);
+    float ringR = exp(-pow((rR - 0.20) * 6.8, 2.0)) * (0.45 + 0.55 * swirlR);
+    float coreL = exp(-rL * rL * 22.0);
+    float coreR = exp(-rR * rR * 22.0);
+    float vortexStrength = (ringL + ringR) * (0.28 + downstream * 0.92) * (0.65 + uWakeIntensity * 0.55);
+    float vortexCore = (coreL + coreR) * (0.22 + downstream * 0.78);
+
+    // Velocity isoline contours across the wake field
+    float fieldScalar = suctionLobe * 0.9 + compressLobe * 0.7 + wakeSheet * 0.8 + vortexStrength * 1.1;
+    float isolines = smoothstep(0.86, 0.98, abs(sin(fieldScalar * 16.0 - uTime * 1.4))) * smoothstep(0.08, 0.35, fieldScalar);
+
+    // Preserve authentic CFD aerospace airflow color palette (laminar cyan, suction emerald, compression amber, vortex crimson)
+    vec3 baseGlass = vec3(0.02, 0.06, 0.11);
+    vec3 col = baseGlass * 0.42;
+    col += vec3(0.08, 0.72, 0.56) * suctionLobe * 0.66;
+    col += vec3(0.94, 0.48, 0.10) * compressLobe * 0.64;
+    col += vec3(0.16, 0.58, 0.94) * wakeSheet * (0.42 + 0.34 * wakeRipples);
+    col += mix(vec3(0.20, 0.80, 0.98), vec3(0.96, 0.22, 0.26), clamp(uWakeIntensity * 0.88, 0.0, 1.0)) * vortexStrength * 0.92;
+    col += vec3(1.0, 0.74, 0.36) * vortexCore * 0.68;
+    col += vec3(0.80, 0.94, 1.0) * isolines * 0.30;
+    col += vec3(0.46, 0.72, 0.90) * datumGrid * 0.72;
+    col += vec3(0.36, 0.80, 0.72) * borderLine * 0.28 + vec3(0.92, 0.74, 0.42) * cornerTicks * 0.84;
+
+    // Smooth radial vignette inside the glass pane so it blends cleanly without blowing out smoke ribbons
+    float paneMask = smoothstep(0.0, 0.06, min(edgeDist.x, edgeDist.y));
+    float fieldAlpha = clamp(
+      0.045 * paneMask + fieldScalar * 0.34 + isolines * 0.14 + datumGrid * 0.24 + borderLine * 0.22 + cornerTicks * 0.52,
+      0.0,
+      0.72
+    );
+
+    gl_FragColor = vec4(col, fieldAlpha * uOpacity);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface WakeSlicerUniforms {
+  uTime: { value: number };
+  uOpacity: { value: number };
+  uStationX: { value: number };
+  uHalfSpan: { value: number };
+  uWindSpeed: { value: number };
+  uAoARad: { value: number };
+  uWakeIntensity: { value: number };
+  uModelCenter: { value: Vector3 };
+}
+
+export function createWakeSlicerMaterial(): {
+  material: ShaderMaterial;
+  uniforms: WakeSlicerUniforms;
+} {
+  const uniforms: WakeSlicerUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.92 },
+    uStationX: { value: 0.55 },
+    uHalfSpan: { value: 1.35 },
+    uWindSpeed: { value: 0.5 },
+    uAoARad: { value: 0.06 },
+    uWakeIntensity: { value: 0.45 },
+    uModelCenter: { value: new Vector3() },
+  };
+
+  const material = new ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, { value: unknown }>,
+    vertexShader: WAKE_SLICER_VERTEX,
+    fragmentShader: WAKE_SLICER_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+  });
+  material.name = "wake-cross-section-slicer";
+
+  return { material, uniforms };
+}
+

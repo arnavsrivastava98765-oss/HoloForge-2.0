@@ -2,9 +2,12 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Activity, AlertTriangle } from "lucide-react";
 import { PRESET_BY_ID } from "../constants";
 import type {
+  AeroChallengeEvaluation,
   AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
+  BaselineMetrics,
   BrushHit,
+  CustomModelMeta,
   FlowRegime,
   PresetId,
   StabilityGrade,
@@ -23,6 +26,10 @@ import {
 
 interface TelemetryWingProps {
   preset: PresetId;
+  customModel: CustomModelMeta | null;
+  ghostCompare: boolean;
+  baselineMetrics: BaselineMetrics | null;
+  challengeEval: AeroChallengeEvaluation | null;
   metrics: AeroMetricsSnapshot;
   dynamics: AeroDynamicsSnapshot;
   sparkline: readonly number[];
@@ -49,6 +56,10 @@ const STABILITY_COLOR: Record<StabilityGrade, string> = {
 
 export function TelemetryWing({
   preset,
+  customModel,
+  ghostCompare,
+  baselineMetrics,
+  challengeEval,
   metrics,
   dynamics,
   sparkline,
@@ -59,6 +70,15 @@ export function TelemetryWing({
 }: TelemetryWingProps) {
   const prefersReduced = useReducedMotion();
   const presetMeta = PRESET_BY_ID[preset];
+  const specimenCode = customModel
+    ? `CAD-${customModel.format.toUpperCase()}`
+    : presetMeta.code;
+  const deltaCd = baselineMetrics
+    ? metrics.dragCoefficient - baselineMetrics.dragCoefficient
+    : 0;
+  const deltaLd = baselineMetrics
+    ? metrics.liftToDragRatio - baselineMetrics.liftToDragRatio
+    : 0;
   const turbulenceScale = Math.min(1, Math.max(0.04, metrics.turbulenceIndex / 100));
 
   return (
@@ -86,7 +106,7 @@ export function TelemetryWing({
             <span>Aero Telemetry</span>
           </h2>
           <span className="font-mono text-[10px] font-medium tracking-[0.12em] text-[#8FA7C7] uppercase">
-            <KineticDecode text={presetMeta.code} />
+            <KineticDecode text={specimenCode} />
           </span>
         </div>
 
@@ -124,6 +144,31 @@ export function TelemetryWing({
           </div>
 
           <DragSparkline values={sparkline} />
+
+          {ghostCompare && baselineMetrics && (
+            <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8A97AA]">
+              <span>Baseline Δ</span>
+              <span className={deltaCd <= 0 ? "text-[#3EC98A]" : "text-[#E05252]"}>
+                {deltaCd >= 0 ? "+" : ""}
+                {deltaCd.toFixed(3)} Cd
+              </span>
+              <span className={deltaLd >= 0 ? "text-[#3EC98A]" : "text-[#E59A3C]"}>
+                {deltaLd >= 0 ? "+" : ""}
+                {deltaLd.toFixed(2)} L/D
+              </span>
+            </div>
+          )}
+
+          {challengeEval && (
+            <div className="flex items-center justify-between border-t border-white/[0.06] pt-2 font-mono text-[10px]">
+              <span className="text-[#8A97AA] uppercase tracking-[0.08em]">
+                Challenge Grade
+              </span>
+              <span className="font-bold text-[#E59A3C]">
+                {challengeEval.grade} · {Math.round(challengeEval.overallProgress * 100)}%
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Live Structural Stability, Shake Waveform & Turbulence — Revealed When Wind Tunnel Is Active */}
