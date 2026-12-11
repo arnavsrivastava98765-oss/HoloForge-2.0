@@ -250,8 +250,8 @@ export class HoloEngine {
   private visualMode: VisualMode = "hologram";
   private opticalFinish: OpticalFinishId = "champagne-glass";
   private customSurface: StudioCustomSurface = { ...DEFAULT_CUSTOM_SURFACE };
-  private studioMood: StudioMoodId = "golden-atelier";
-  private stageStyle: StageStyleId = "emitter";
+  private studioMood: StudioMoodId = "sunset-atelier";
+  private stageStyle: StageStyleId = "halo-ring";
   private skeletonVisibilityMult = 1;
   private moodEmitterBaseIntensity = 1.85;
   private ghostCompareEnabled = false;
@@ -534,6 +534,8 @@ export class HoloEngine {
 
     this.projectorStage = new HoloProjectorStage(this.microTextures);
     this.scene.add(this.projectorStage.group);
+    this.setStudioMood(this.studioMood);
+    this.setStageStyle(this.stageStyle);
 
     const symmetryBundle = createSymmetryPlaneMaterial();
     this.symmetryUniforms = symmetryBundle.uniforms;

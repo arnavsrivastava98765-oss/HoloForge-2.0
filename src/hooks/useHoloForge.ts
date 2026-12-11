@@ -209,8 +209,8 @@ export function useHoloForge() {
     ...DEFAULT_CUSTOM_SURFACE,
   });
   const [studioMood, setStudioMoodState] =
-    useState<StudioMoodId>("golden-atelier");
-  const [stageStyle, setStageStyleState] = useState<StageStyleId>("emitter");
+    useState<StudioMoodId>("sunset-atelier");
+  const [stageStyle, setStageStyleState] = useState<StageStyleId>("halo-ring");
   const [cameraPreset, setCameraPresetState] = useState<CameraPresetId>("hero");
   const [turntableActive, setTurntableActive] = useState(false);
   const [isRecordingClip, setIsRecordingClip] = useState(false);

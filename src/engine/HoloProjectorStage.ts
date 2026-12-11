@@ -49,7 +49,7 @@ export class HoloProjectorStage {
   private readonly emitterStyleGroup = new Group();
   private readonly monolithStyleGroup = new Group();
   private readonly haloRingStyleGroup = new Group();
-  private stageStyle: StageStyleId = "emitter";
+  private stageStyle: StageStyleId = "halo-ring";
 
   private readonly gimbalOuter = new Group();
   private readonly gimbalInner = new Group();
@@ -98,8 +98,9 @@ export class HoloProjectorStage {
     this.emitterStyleGroup.name = "stage-style-emitter";
     this.monolithStyleGroup.name = "stage-style-monolith";
     this.haloRingStyleGroup.name = "stage-style-halo-ring";
+    this.emitterStyleGroup.visible = false;
     this.monolithStyleGroup.visible = false;
-    this.haloRingStyleGroup.visible = false;
+    this.haloRingStyleGroup.visible = true;
     this.group.add(
       this.emitterStyleGroup,
       this.monolithStyleGroup,
