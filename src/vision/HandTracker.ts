@@ -279,7 +279,9 @@ export class HandTracker {
       }
 
       if (generation !== this.generation || this.disposed) {
-        this.stopStream();
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
         return false;
       }
 
@@ -314,7 +316,13 @@ export class HandTracker {
       if (generation !== this.generation || this.disposed) {
         this.handLandmarker.close();
         this.handLandmarker = null;
-        this.stopStream();
+        if (generation === this.generation) {
+          this.stopStream();
+        } else {
+          for (const track of stream.getTracks()) {
+            track.stop();
+          }
+        }
         return false;
       }
 
@@ -327,6 +335,9 @@ export class HandTracker {
 
       return true;
     } catch (unknownError) {
+      if (generation !== this.generation) {
+        return false;
+      }
       this.running = false;
       this.stopStream();
 
@@ -376,10 +387,12 @@ export class HandTracker {
       return;
     }
 
-    if (
-      this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-      this.video.currentTime > this.lastVideoTime
-    ) {
+    if (this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if (this.video.currentTime < this.lastVideoTime) {
+        // Stream looped or restarted; reset monotonic gate so tracking resumes cleanly.
+        this.lastVideoTime = -1;
+      }
+      if (this.video.currentTime > this.lastVideoTime) {
       const videoTime = this.video.currentTime;
       const timestampMs = Math.max(
         performance.now(),
@@ -412,6 +425,7 @@ export class HandTracker {
             : new Error("MediaPipe frame inference failed.");
 
         this.callbacks.onError(error);
+      }
       }
     }
 

@@ -68,6 +68,7 @@ export function runAoAPolarSweep(
   displayScale = 1,
 ): PolarSweepResult {
   const windDir = new Vector3();
+  const solver = new AeroMetrics();
   const points: PolarSample[] = [];
 
   let optimalAoA = 3;
@@ -76,7 +77,7 @@ export function runAoAPolarSweep(
   let stallAoA = 15;
 
   for (const aoaDeg of POLAR_ANGLES_DEG) {
-    const solver = new AeroMetrics();
+    solver.reset();
     AeroMetrics.windVector(aoaDeg, windDir);
     const snap = solver.compute({
       geometry,
@@ -89,7 +90,8 @@ export function runAoAPolarSweep(
 
     const cd = Number(snap.dragCoefficient.toFixed(4));
     const ld = Number(snap.liftToDragRatio.toFixed(3));
-    const cl = Number((ld * cd).toFixed(4));
+    const signedCl = snap.liftCoefficient ?? ld * cd;
+    const cl = Number(signedCl.toFixed(4));
 
     points.push({
       aoaDeg,
@@ -154,10 +156,8 @@ export function evaluateAeroChallenge(
     1,
   );
 
-  // Evaluate lift-to-drag ratio relative to target or baseline improvement
-  const effectiveTargetLd = baseline
-    ? Math.min(target.targetLd, Math.max(0.25, baseline.liftToDragRatio * 1.12))
-    : target.targetLd;
+  // Evaluate lift-to-drag ratio relative to the spec target (never lowering spec below baseline).
+  const effectiveTargetLd = target.targetLd;
   const ldProgress = clamp(
     metrics.liftToDragRatio / Math.max(0.12, effectiveTargetLd),
     0,

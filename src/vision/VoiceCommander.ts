@@ -84,6 +84,8 @@ const COMMAND_PATTERNS: ReadonlyArray<{
 ];
 
 const COMMAND_DEBOUNCE_MS = 1100;
+const MAX_RESTART_RETRIES = 4;
+const NEGATION_PATTERN = /\b(don'?t|do\s+not|never|avoid|cancel|skip|no)\b/i;
 
 function getSpeechConstructor(): SpeechRecognitionConstructor | null {
   if (typeof window === "undefined") {
@@ -109,6 +111,7 @@ export class VoiceCommander {
   private listeningRequested = false;
   private disposed = false;
   private restartTimer: number | null = null;
+  private restartAttempts = 0;
 
   private lastCommand: VoiceCommand | null = null;
   private lastCommandTimestamp = 0;
@@ -177,7 +180,8 @@ export class VoiceCommander {
         if (this.disposed || this.recognition !== instance) {
           return;
         }
-        this.setStatus("listening", "Stark voice co-pilot listening");
+        this.restartAttempts = 0;
+        this.setStatus("listening", "Voice co-pilot listening");
       };
 
       instance.onresult = (event: RecognitionEventLike): void => {
@@ -198,7 +202,9 @@ export class VoiceCommander {
           }
 
           this.callbacks.onTranscript(transcript, result.isFinal);
-          this.matchAndEmit(transcript);
+          if (result.isFinal) {
+            this.matchAndEmit(transcript);
+          }
         }
       };
 
@@ -241,6 +247,17 @@ export class VoiceCommander {
         }
 
         this.clearRestartTimer();
+        if (this.restartAttempts >= MAX_RESTART_RETRIES) {
+          this.listeningRequested = false;
+          this.recognition = null;
+          this.setStatus(
+            "error",
+            "Voice recognition ended repeatedly — click mic to retry.",
+          );
+          return;
+        }
+        const delayMs = 240 * Math.pow(2, this.restartAttempts);
+        this.restartAttempts += 1;
         this.restartTimer = window.setTimeout(() => {
           if (!this.disposed && this.listeningRequested) {
             try {
@@ -250,7 +267,7 @@ export class VoiceCommander {
               this.start();
             }
           }
-        }, 220);
+        }, delayMs);
       };
 
       this.recognition = instance;
@@ -266,6 +283,9 @@ export class VoiceCommander {
   }
 
   private matchAndEmit(transcript: string): void {
+    if (NEGATION_PATTERN.test(transcript)) {
+      return;
+    }
     const now = performance.now();
 
     for (const entry of COMMAND_PATTERNS) {

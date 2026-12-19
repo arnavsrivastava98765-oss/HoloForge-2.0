@@ -48,6 +48,15 @@ test("AeroMetrics computes deterministic drag and turbulence for all 5 CAD prese
 
   const drone = byId.get("drone-wing")!;
   const sphere = byId.get("clay-sphere")!;
+  const droneMaxMm = Math.max(
+    drone.boundsMm.width,
+    drone.boundsMm.height,
+    drone.boundsMm.depth,
+  );
+  assert.ok(
+    Math.abs(droneMaxMm - 240) < 0.5,
+    `Drone wing max span should match canonical realWidthMm=240 mm, got ${droneMaxMm.toFixed(2)}`,
+  );
   assert.ok(
     sphere.dragCoefficient > drone.dragCoefficient,
     `Blunt clay sphere Cd (${sphere.dragCoefficient}) should exceed sleek drone wing Cd (${drone.dragCoefficient})`,

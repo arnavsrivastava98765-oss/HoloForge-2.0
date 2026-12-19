@@ -9,6 +9,7 @@ import {
 import {
   computeCaliperMeasurement,
   normalizeImportedGeometry,
+  validateStlBuffer,
 } from "./CadImporter";
 import { createPresetGeometry } from "./GeometryFactory";
 import { SculptMesh } from "./SculptMesh";
@@ -258,5 +259,49 @@ describe("CadImporter — Geometry Normalization & 3D Laser Caliper", () => {
     assert.ok(Math.abs(measurement.deltaMm.height - 40) < 1e-4);
     assert.ok(Math.abs(measurement.deltaMm.depth - 0) < 1e-4);
     assert.ok(Math.abs(measurement.distanceMm - 50) < 1e-4);
+  });
+
+  it("rejects malformed binary STL headers with absurd face counts before allocation", () => {
+    const crafted = new ArrayBuffer(84);
+    const view = new DataView(crafted);
+    view.setUint32(80, 0xffffffff, true);
+    assert.throws(() => validateStlBuffer(crafted), /mismatch|corrupted|truncated/i);
+    assert.throws(() => validateStlBuffer(new ArrayBuffer(0)), /empty/i);
+  });
+
+  it("mirrors drone-wing sculpt strokes across Z=0 (port to starboard) with exact sparse undo", () => {
+    const mat = new ShaderMaterial();
+    const sculpt = new SculptMesh("drone-wing", mat);
+    assert.equal(sculpt.activeSymmetryAxis, "z");
+
+    const pos = sculpt.currentGeometry.getAttribute("position").array as Float32Array;
+    const before = new Float32Array(pos);
+
+    sculpt.beginStroke();
+    sculpt.applyStroke({
+      point: new Vector3(0.0, 0.05, 0.72),
+      normal: new Vector3(0, 1, 0),
+      brush: { tool: "pull", radius: 0.25, strength: 0.6, symmetry: true },
+      intensity: 1,
+      deltaSeconds: 1 / 60,
+    });
+    sculpt.endStroke();
+
+    let portMoved = 0;
+    let starboardMoved = 0;
+    for (let i = 0; i < pos.length; i += 3) {
+      if (Math.abs(pos[i + 1] - before[i + 1]) > 1e-5) {
+        if (pos[i + 2] < -0.3) portMoved += 1;
+        if (pos[i + 2] > 0.3) starboardMoved += 1;
+      }
+    }
+    assert.ok(starboardMoved > 0, "Starboard (+Z) vertices should move");
+    assert.ok(portMoved > 0, "Port (-Z) mirror vertices should move via Z=0 symmetry");
+
+    assert.equal(sculpt.undo(), true);
+    for (let i = 0; i < pos.length; i += 1) {
+      assert.ok(Math.abs(pos[i] - before[i]) < 1e-6, "Sparse undo must restore exact vertices");
+    }
+    sculpt.dispose();
   });
 });

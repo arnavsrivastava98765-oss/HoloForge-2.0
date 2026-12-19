@@ -256,6 +256,15 @@ export class SpatialField {
     const dz =
       this.sampleDistance(x, y, z + ez) - this.sampleDistance(x, y, z - ez);
 
+    // Clamp sentinel jumps at grid boundary so gradients never violently snap inward.
+    if (
+      Math.abs(dx) > 50 ||
+      Math.abs(dy) > 50 ||
+      Math.abs(dz) > 50
+    ) {
+      return target.set(0, 1, 0);
+    }
+
     target.set(dx, dy, dz);
 
     const length = target.length();

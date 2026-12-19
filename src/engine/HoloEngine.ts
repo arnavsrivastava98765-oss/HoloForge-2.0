@@ -6,6 +6,7 @@ import {
   Color,
   DirectionalLight,
   DoubleSide,
+  Float32BufferAttribute,
   FogExp2,
   FrontSide,
   Group,
@@ -187,10 +188,13 @@ export class HoloEngine {
   private readonly raycaster = new Raycaster();
   private readonly pointer = new Vector2();
   private readonly windDirection = new Vector3(1, 0, 0);
-  private readonly scratchPoint = new Vector3();
   private readonly scratchSize = new Vector3();
   private readonly scratchOffset = new Vector3();
+  private readonly scratchWorldNormal = new Vector3();
+  private readonly scratchUnitZ = new Vector3(0, 0, 1);
   private readonly spherical = new Spherical();
+  private activeRecorder: MediaRecorder | null = null;
+  private activeRecorderTimeout = 0;
 
   private readonly modelGroup = new Group();
   private readonly surface: SurfaceMaterialBundle;
@@ -237,7 +241,7 @@ export class HoloEngine {
   private specimenMaxY = 0.36;
   private specimenHalfSpan = 1.35;
   private specimenHalfChord = 0.52;
-  private specimenLocalWidthX = 1.1;
+  private specimenLocalMaxSpan = 2.42;
 
   private readonly resizeObserver: ResizeObserver;
 
@@ -254,7 +258,6 @@ export class HoloEngine {
   private stageStyle: StageStyleId = "halo-ring";
   private skeletonVisibilityMult = 1;
   private moodEmitterBaseIntensity = 1.85;
-  private ghostCompareEnabled = false;
   private turntableActive = false;
   private caliperState: CaliperState = {
     enabled: false,
@@ -363,7 +366,6 @@ export class HoloEngine {
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.localClippingEnabled = true;
 
     const domElement = this.renderer.domElement;
     domElement.style.display = "block";
@@ -482,7 +484,7 @@ export class HoloEngine {
     const beamGeo = new BufferGeometry();
     beamGeo.setAttribute(
       "position",
-      new Float32ArrayAttribute(new Float32Array(6), 3),
+      new Float32BufferAttribute(new Float32Array(6), 3),
     );
     const beamMat = new LineBasicMaterial({
       color: "#7be2ff",
@@ -543,8 +545,9 @@ export class HoloEngine {
       new PlaneGeometry(4.2, 4.2),
       symmetryBundle.material,
     );
-    this.symmetryPlane.name = "x-axis-symmetry-plane";
-    this.symmetryPlane.rotation.y = Math.PI / 2;
+    this.symmetryPlane.name = "bilateral-symmetry-plane";
+    this.symmetryPlane.rotation.y =
+      PRESET_BY_ID[this.preset].symmetryAxis === "z" ? 0 : Math.PI / 2;
     this.symmetryPlane.visible = false;
     this.scene.add(this.symmetryPlane);
 
@@ -676,7 +679,7 @@ export class HoloEngine {
     const geometry = new BufferGeometry();
     geometry.setAttribute(
       "position",
-      new Float32ArrayAttribute(positions, 3),
+      new Float32BufferAttribute(positions, 3),
     );
 
     const material = new PointsMaterial({
@@ -826,7 +829,11 @@ export class HoloEngine {
       false,
     );
 
-    const hit = intersections[0];
+    const slicerOn = this.surface.uniforms.uSlicerActive.value > 0.5;
+    const slicerY = this.surface.uniforms.uSlicerHeight.value;
+    const hit = intersections.find(
+      (item) => item.face && (!slicerOn || item.point.y <= slicerY + 0.015),
+    );
     if (!hit || !hit.face) {
       return null;
     }
@@ -848,18 +855,18 @@ export class HoloEngine {
   private showBrushHit(
     result: NonNullable<ReturnType<HoloEngine["raycastModel"]>>,
   ): void {
-    const worldNormal = result.localNormal
-      .clone()
+    this.scratchWorldNormal
+      .copy(result.localNormal)
       .transformDirection(this.sculpt.mesh.matrixWorld)
       .normalize();
 
     this.brushRing.visible = true;
     this.brushRing.position
       .copy(result.worldPoint)
-      .addScaledVector(worldNormal, 0.008);
+      .addScaledVector(this.scratchWorldNormal, 0.008);
     this.brushRing.quaternion.setFromUnitVectors(
-      new Vector3(0, 0, 1),
-      worldNormal,
+      this.scratchUnitZ,
+      this.scratchWorldNormal,
     );
     this.brushRing.scale.setScalar(this.brush.radius);
 
@@ -875,7 +882,7 @@ export class HoloEngine {
 
     const hit: BrushHit = {
       point: result.worldPoint.clone(),
-      normal: worldNormal,
+      normal: this.scratchWorldNormal.clone(),
       distance: this.camera.position.distanceTo(result.worldPoint),
     };
     this.callbacks.onBrushHit(hit);
@@ -1039,7 +1046,12 @@ export class HoloEngine {
       0.28,
       (box.max.x - box.min.x) * 0.5,
     );
-    this.specimenLocalWidthX = Math.max(1e-4, box.max.x - box.min.x);
+    this.specimenLocalMaxSpan = Math.max(
+      1e-4,
+      box.max.x - box.min.x,
+      box.max.y - box.min.y,
+      box.max.z - box.min.z,
+    );
 
     this.projectorStage.setSpecimenBounds(
       this.specimenHalfSpan,
@@ -1330,9 +1342,15 @@ export class HoloEngine {
         1.2,
       );
       this.wakeSlicerUniforms.uAoARad.value =
-        (this.wind.angleOfAttackDeg * Math.PI) / 180;
-      this.wakeSlicerUniforms.uWakeIntensity.value =
-        this.currentMetrics.wakeIntensity;
+        (this.wind.angleOfAttackDeg * Math.PI) / 180 +
+        (this.aeroPhysics.rotation.z ?? 0) * 0.5;
+      this.wakeSlicerUniforms.uWakeIntensity.value = clamp(
+        this.currentMetrics.wakeIntensity +
+          Math.abs(this.currentMetrics.asymmetrySigned) * 0.35 +
+          Math.max(0, this.currentMetrics.dragDelta) * 0.9,
+        0.08,
+        1.25,
+      );
       this.wakeSlicerUniforms.uModelCenter.value.copy(this.aeroPhysics.position);
     }
 
@@ -1447,7 +1465,9 @@ export class HoloEngine {
     this.wireframe.geometry = this.sculpt.currentGeometry;
     this.refreshGhostBaselineGeometry();
     this.wingSkeleton.loadPreset(preset);
-    this.wingSkeleton.group.visible = true;
+    this.wingSkeleton.setEnabled(true);
+    this.symmetryPlane.rotation.y =
+      PRESET_BY_ID[preset].symmetryAxis === "z" ? 0 : Math.PI / 2;
     this.syncSpecimenStageBounds();
     this.wingAnimator.triggerBuild(1.05, this.reducedMotion);
     this.clearCaliper();
@@ -1490,7 +1510,8 @@ export class HoloEngine {
     this.hologramBack.geometry = this.sculpt.currentGeometry;
     this.wireframe.geometry = this.sculpt.currentGeometry;
     this.refreshGhostBaselineGeometry();
-    this.wingSkeleton.group.visible = false;
+    this.wingSkeleton.setEnabled(false);
+    this.symmetryPlane.rotation.y = Math.PI / 2;
     this.syncSpecimenStageBounds();
     this.wingAnimator.triggerBuild(1.05, this.reducedMotion);
     this.clearCaliper();
@@ -1635,7 +1656,6 @@ export class HoloEngine {
   }
 
   public setGhostCompare(enabled: boolean): void {
-    this.ghostCompareEnabled = enabled;
     this.ghostMesh.visible = enabled;
   }
 
@@ -1718,7 +1738,7 @@ export class HoloEngine {
     const measurement = computeCaliperMeasurement(
       a,
       pt,
-      this.specimenLocalWidthX,
+      this.specimenLocalMaxSpan,
       this.activeRealWidthMm,
       this.currentDisplayScale,
     );
@@ -1801,16 +1821,26 @@ export class HoloEngine {
 
     const wasTurntable = this.turntableActive;
     this.setTurntable(true);
+    this.activeRecorder = recorder;
 
     return new Promise<string>((resolve, reject) => {
       recorder.onerror = () => {
+        this.activeRecorder = null;
+        window.clearTimeout(this.activeRecorderTimeout);
+        stream.getTracks().forEach((t) => t.stop());
         if (!wasTurntable) this.setTurntable(false);
         reject(new Error("Turntable capture encountered a recording error."));
       };
 
       recorder.onstop = () => {
+        this.activeRecorder = null;
+        window.clearTimeout(this.activeRecorderTimeout);
         stream.getTracks().forEach((t) => t.stop());
         if (!wasTurntable) this.setTurntable(false);
+        if (this.disposed) {
+          reject(new Error("Studio disposed during turntable recording."));
+          return;
+        }
 
         const blob = new Blob(chunks, { type: "video/webm" });
         const label = this.customModelMeta
@@ -1821,6 +1851,7 @@ export class HoloEngine {
         const anchor = document.createElement("a");
         anchor.href = url;
         anchor.download = filename;
+        anchor.rel = "noopener";
         document.body.appendChild(anchor);
         anchor.click();
         document.body.removeChild(anchor);
@@ -1829,7 +1860,7 @@ export class HoloEngine {
       };
 
       recorder.start(250);
-      window.setTimeout(() => {
+      this.activeRecorderTimeout = window.setTimeout(() => {
         if (recorder.state !== "inactive") {
           recorder.stop();
         }
@@ -1872,6 +1903,9 @@ export class HoloEngine {
     const slicerOn = this.slicer.enabled;
     this.surface.uniforms.uSlicerActive.value = slicerOn ? 1 : 0;
     this.surface.hologram.side = slicerOn ? DoubleSide : FrontSide;
+    if (mode !== "heatmap") {
+      this.hologramBack.visible = !slicerOn;
+    }
     this.updateSlicerHeight();
   }
 
@@ -1899,6 +1933,9 @@ export class HoloEngine {
     const slicerOn = settings.enabled || this.visualMode === "slicer";
     this.surface.uniforms.uSlicerActive.value = slicerOn ? 1 : 0;
     this.surface.hologram.side = slicerOn ? DoubleSide : FrontSide;
+    if (this.visualMode !== "heatmap") {
+      this.hologramBack.visible = !slicerOn;
+    }
     this.updateSlicerHeight();
   }
 
@@ -1934,6 +1971,7 @@ export class HoloEngine {
   public undo(): boolean {
     const changed = this.sculpt.undo();
     if (changed) {
+      this.callbacks.onOptimizeProgress(0, false);
       this.afterGeometryChanged();
     }
     return changed;
@@ -1942,6 +1980,7 @@ export class HoloEngine {
   public redo(): boolean {
     const changed = this.sculpt.redo();
     if (changed) {
+      this.callbacks.onOptimizeProgress(0, false);
       this.afterGeometryChanged();
     }
     return changed;
@@ -1949,6 +1988,7 @@ export class HoloEngine {
 
   public reset(): void {
     this.sculpt.resetToBase();
+    this.callbacks.onOptimizeProgress(0, false);
     this.aeroPhysics.softenImpulse();
     this.afterGeometryChanged();
   }
@@ -2220,6 +2260,10 @@ export class HoloEngine {
     this.disposed = true;
     cancelAnimationFrame(this.animationFrame);
     window.clearTimeout(this.softwareTimer);
+    window.clearTimeout(this.activeRecorderTimeout);
+    if (this.activeRecorder && this.activeRecorder.state !== "inactive") {
+      this.activeRecorder.stop();
+    }
 
     this.resizeObserver.disconnect();
     this.removeEvents();
@@ -2269,7 +2313,10 @@ export class HoloEngine {
     this.envTargets.clear();
     this.microTextures.dispose();
 
+    this.renderPass?.dispose();
+    this.bloomPass?.dispose();
     this.cinemaPass?.dispose();
+    this.outputPass?.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
 
@@ -2278,15 +2325,5 @@ export class HoloEngine {
     }
 
     this.scene.clear();
-  }
-}
-
-/**
- * Local replacement for importing Float32BufferAttribute only for the dust
- * field. It keeps the engine's generated array type explicit.
- */
-class Float32ArrayAttribute extends BufferAttribute {
-  public constructor(array: Float32Array, itemSize: number) {
-    super(array, itemSize);
   }
 }

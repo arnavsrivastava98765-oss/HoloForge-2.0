@@ -23,6 +23,7 @@ export const PRESETS: readonly PresetMeta[] = [
     code: "MK-I AERO",
     description: "Swept NACA-profile wing with dihedral & washout",
     realWidthMm: 240,
+    symmetryAxis: "z",
     hotkey: "1",
   },
   {
@@ -32,6 +33,7 @@ export const PRESETS: readonly PresetMeta[] = [
     code: "GP-02 DF",
     description: "Multi-plane contoured aero wing with endplates",
     realWidthMm: 260,
+    symmetryAxis: "z",
     hotkey: "2",
   },
   {
@@ -41,6 +43,7 @@ export const PRESETS: readonly PresetMeta[] = [
     code: "BWB-09",
     description: "Blended wing-body chevron fuselage",
     realWidthMm: 280,
+    symmetryAxis: "z",
     hotkey: "3",
   },
   {
@@ -50,6 +53,7 @@ export const PRESETS: readonly PresetMeta[] = [
     code: "MED-04",
     description: "Contoured anatomical brace shell",
     realWidthMm: 210,
+    symmetryAxis: "z",
     hotkey: "4",
   },
   {
@@ -59,6 +63,7 @@ export const PRESETS: readonly PresetMeta[] = [
     code: "CORE-00",
     description: "High-res welded sculpting primitive",
     realWidthMm: 140,
+    symmetryAxis: "x",
     hotkey: "5",
   },
 ];

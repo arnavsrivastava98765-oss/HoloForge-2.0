@@ -296,7 +296,6 @@ export function createStudioEnvironmentMap(
   }
 
   const pmrem = new PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
   const target = pmrem.fromScene(studio, 0.032);
 
   pmrem.dispose();

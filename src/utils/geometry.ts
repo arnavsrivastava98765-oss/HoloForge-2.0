@@ -51,7 +51,7 @@ export function weldGeometry(
   );
   welded.setIndex(
     new BufferAttribute(
-      positions.length / 3 > 65535
+      positions.length / 3 >= 65535
         ? new Uint32Array(indices)
         : new Uint16Array(indices),
       1,
@@ -294,7 +294,7 @@ export function buildLoftedGeometry(
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
   geometry.setIndex(
     new BufferAttribute(
-      positions.length / 3 > 65535
+      positions.length / 3 >= 65535
         ? new Uint32Array(indices)
         : new Uint16Array(indices),
       1,

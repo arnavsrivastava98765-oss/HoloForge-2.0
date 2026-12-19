@@ -5,8 +5,8 @@ import {
   ShaderMaterial,
   Vector3,
 } from "three";
-import { HISTORY_LIMIT } from "../constants";
-import type { BrushSettings, PresetId, SculptTool } from "../types";
+import { HISTORY_LIMIT, PRESET_BY_ID } from "../constants";
+import type { BrushSettings, PresetId, SymmetryAxis } from "../types";
 import { createPresetGeometry } from "./GeometryFactory";
 import {
   buildNeighborMap,
@@ -29,6 +29,12 @@ export interface OptimizeProgress {
   done: boolean;
 }
 
+interface SparseDelta {
+  indices: Uint32Array;
+  prev: Float32Array;
+  next: Float32Array;
+}
+
 /**
  * Owns the sculptable geometry, its typed arrays, the undo/redo stack and
  * the Auto-Streamline optimiser. Pure data + math; no scene graph knowledge
@@ -44,8 +50,10 @@ export class SculptMesh {
   private neighbors: NeighborMap;
   private basePositions: Float32Array;
 
-  private readonly undoStack: Float32Array[] = [];
-  private readonly redoStack: Float32Array[] = [];
+  private symmetryAxis: SymmetryAxis = "z";
+  private strokeStartPositions: Float32Array | null = null;
+  private readonly undoStack: SparseDelta[] = [];
+  private readonly redoStack: SparseDelta[] = [];
 
   private normalsDirty = false;
   private lastNormalUpdate = 0;
@@ -63,6 +71,7 @@ export class SculptMesh {
   private readonly scratchC = new Vector3();
 
   public constructor(preset: PresetId, material: ShaderMaterial) {
+    this.symmetryAxis = PRESET_BY_ID[preset].symmetryAxis;
     this.geometry = createPresetGeometry(preset);
     this.positions = this.geometry.getAttribute("position")
       .array as Float32Array;
@@ -113,8 +122,17 @@ export class SculptMesh {
     return this.redoStack.length > 0;
   }
 
+  public get activeSymmetryAxis(): SymmetryAxis {
+    return this.symmetryAxis;
+  }
+
+  public setSymmetryAxis(axis: SymmetryAxis): void {
+    this.symmetryAxis = axis;
+  }
+
   /** Swaps in a brand new preset, discarding history. */
   public loadPreset(preset: PresetId): void {
+    this.symmetryAxis = PRESET_BY_ID[preset].symmetryAxis;
     const next = createPresetGeometry(preset);
 
     this.geometry.dispose();
@@ -129,6 +147,7 @@ export class SculptMesh {
 
     this.undoStack.length = 0;
     this.redoStack.length = 0;
+    this.strokeStartPositions = null;
     this.cancelOptimize();
 
     this.geometryVersion += 1;
@@ -137,6 +156,7 @@ export class SculptMesh {
 
   /** Swaps in a user-imported indexed BufferGeometry (STL/OBJ), rebuilding adjacency & history. */
   public loadCustomGeometry(next: BufferGeometry): void {
+    this.symmetryAxis = "x";
     this.geometry.dispose();
     this.geometry = next;
     this.mesh.geometry = next;
@@ -149,6 +169,7 @@ export class SculptMesh {
 
     this.undoStack.length = 0;
     this.redoStack.length = 0;
+    this.strokeStartPositions = null;
     this.cancelOptimize();
 
     this.geometryVersion += 1;
@@ -167,9 +188,9 @@ export class SculptMesh {
 
   /** Restores the untouched preset shape while keeping one undo step. */
   public resetToBase(): void {
-    this.pushUndoSnapshot();
-    this.positions.set(this.basePositions);
     this.cancelOptimize();
+    this.recordDelta(this.positions, this.basePositions);
+    this.positions.set(this.basePositions);
     this.geometryVersion += 1;
     this.markGeometryUpdated(true);
   }
@@ -179,7 +200,7 @@ export class SculptMesh {
       return;
     }
     this.strokeActive = true;
-    this.pushUndoSnapshot();
+    this.strokeStartPositions = new Float32Array(this.positions);
   }
 
   public endStroke(): void {
@@ -187,30 +208,74 @@ export class SculptMesh {
       return;
     }
     this.strokeActive = false;
+    if (this.strokeStartPositions) {
+      this.recordDelta(this.strokeStartPositions, this.positions);
+      this.strokeStartPositions = null;
+    }
     this.geometryVersion += 1;
     this.markGeometryUpdated(true);
   }
 
-  private pushUndoSnapshot(): void {
-    this.undoStack.push(new Float32Array(this.positions));
+  private recordDelta(from: Float32Array, to: Float32Array): void {
+    const changed: number[] = [];
+    for (let v = 0; v < this.vertexCount; v += 1) {
+      const i = v * 3;
+      if (
+        Math.abs(to[i] - from[i]) > 1e-7 ||
+        Math.abs(to[i + 1] - from[i + 1]) > 1e-7 ||
+        Math.abs(to[i + 2] - from[i + 2]) > 1e-7
+      ) {
+        changed.push(v);
+      }
+    }
+    if (changed.length === 0) {
+      return;
+    }
+    const indices = new Uint32Array(changed.length);
+    const prev = new Float32Array(changed.length * 3);
+    const next = new Float32Array(changed.length * 3);
+    for (let k = 0; k < changed.length; k += 1) {
+      const v = changed[k];
+      indices[k] = v;
+      const src = v * 3;
+      const dst = k * 3;
+      prev[dst] = from[src];
+      prev[dst + 1] = from[src + 1];
+      prev[dst + 2] = from[src + 2];
+      next[dst] = to[src];
+      next[dst + 1] = to[src + 1];
+      next[dst + 2] = to[src + 2];
+    }
+    this.undoStack.push({ indices, prev, next });
     if (this.undoStack.length > HISTORY_LIMIT) {
       this.undoStack.shift();
     }
     this.redoStack.length = 0;
   }
 
+  private applyDelta(delta: SparseDelta, direction: "undo" | "redo"): void {
+    const src = direction === "undo" ? delta.prev : delta.next;
+    for (let k = 0; k < delta.indices.length; k += 1) {
+      const dst = delta.indices[k] * 3;
+      const off = k * 3;
+      this.positions[dst] = src[off];
+      this.positions[dst + 1] = src[off + 1];
+      this.positions[dst + 2] = src[off + 2];
+    }
+  }
+
   public undo(): boolean {
-    const snapshot = this.undoStack.pop();
-    if (!snapshot) {
+    const delta = this.undoStack.pop();
+    if (!delta) {
       return false;
     }
 
-    this.redoStack.push(new Float32Array(this.positions));
+    this.redoStack.push(delta);
     if (this.redoStack.length > HISTORY_LIMIT) {
       this.redoStack.shift();
     }
 
-    this.positions.set(snapshot);
+    this.applyDelta(delta, "undo");
     this.cancelOptimize();
     this.geometryVersion += 1;
     this.markGeometryUpdated(true);
@@ -218,30 +283,35 @@ export class SculptMesh {
   }
 
   public redo(): boolean {
-    const snapshot = this.redoStack.pop();
-    if (!snapshot) {
+    const delta = this.redoStack.pop();
+    if (!delta) {
       return false;
     }
 
-    this.undoStack.push(new Float32Array(this.positions));
+    this.undoStack.push(delta);
     if (this.undoStack.length > HISTORY_LIMIT) {
       this.undoStack.shift();
     }
 
-    this.positions.set(snapshot);
+    this.applyDelta(delta, "redo");
     this.cancelOptimize();
     this.geometryVersion += 1;
     this.markGeometryUpdated(true);
     return true;
   }
 
-  /** Applies one brush dab, mirroring across X when symmetry is enabled. */
+  /** Applies one brush dab, mirroring across the active bilateral symmetry axis (Z for wings, X for sphere). */
   public applyStroke(input: StrokeInput): void {
     this.applyBrush(input.point, input.normal, input);
 
     if (input.brush.symmetry) {
-      this.scratchA.set(-input.point.x, input.point.y, input.point.z);
-      this.scratchB.set(-input.normal.x, input.normal.y, input.normal.z);
+      if (this.symmetryAxis === "z") {
+        this.scratchA.set(input.point.x, input.point.y, -input.point.z);
+        this.scratchB.set(input.normal.x, input.normal.y, -input.normal.z);
+      } else {
+        this.scratchA.set(-input.point.x, input.point.y, input.point.z);
+        this.scratchB.set(-input.normal.x, input.normal.y, input.normal.z);
+      }
       this.applyBrush(this.scratchA, this.scratchB, input);
     }
 
@@ -545,15 +615,13 @@ export class SculptMesh {
   }
 
   /**
-   * Builds the optimised target shape using multi-iteration Laplacian fairing
+   * Builds the optimised target shape using volume-preserving Taubin (λ/μ) fairing
    * combined with aerodynamic leading-edge streamlining and wake tapering.
    */
   public startOptimize(windDirection: Vector3, durationSeconds = 1.2): void {
     if (this.optimizing) {
       return;
     }
-
-    this.pushUndoSnapshot();
 
     const source = new Float32Array(this.positions);
     const workA = new Float32Array(this.positions);
@@ -563,14 +631,17 @@ export class SculptMesh {
 
     const { offsets, neighbors } = this.neighbors;
 
-    // 1. Three Laplacian fairing passes weighted toward blunt/bumpy vertices.
-    const passes = 3;
+    // 1. Three Taubin λ/μ fairing pairs (shrink-then-inflate to prevent mesh volume loss).
+    const taubinPasses = 3;
+    const lambdaBase = 0.22;
+    const muFactor = -0.232;
     let current = workA;
     let next = workB;
 
-    for (let pass = 0; pass < passes; pass += 1) {
-      recomputeNormals(current, this.indices, workNormals);
-
+    const applyLaplacianStep = (weightScale: number, recompute: boolean): void => {
+      if (recompute) {
+        recomputeNormals(current, this.indices, workNormals);
+      }
       for (let v = 0; v < this.vertexCount; v += 1) {
         const i = v * 3;
         const start = offsets[v];
@@ -603,7 +674,7 @@ export class SculptMesh {
           workNormals[i + 2] * wind.z
         );
         const frontal = clamp01(incidence);
-        const fairing = 0.14 + 0.24 * frontal;
+        const fairing = weightScale * (0.65 + 0.75 * frontal);
 
         next[i] = current[i] + (sx - current[i]) * fairing;
         next[i + 1] = current[i + 1] + (sy - current[i + 1]) * fairing;
@@ -613,6 +684,11 @@ export class SculptMesh {
       const swap = current;
       current = next;
       next = swap;
+    };
+
+    for (let pass = 0; pass < taubinPasses; pass += 1) {
+      applyLaplacianStep(lambdaBase, true);
+      applyLaplacianStep(muFactor, false);
     }
 
     recomputeNormals(current, this.indices, workNormals);
@@ -691,6 +767,7 @@ export class SculptMesh {
       }
     }
 
+    this.recordDelta(source, target);
     this.optimizeFrom = source;
     this.optimizeTo = target;
     this.optimizeElapsed = 0;

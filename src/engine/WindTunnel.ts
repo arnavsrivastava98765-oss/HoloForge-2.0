@@ -172,7 +172,6 @@ export class WindTunnel {
 
   private readonly emitterGroup = new Group();
   private readonly emitterBarMaterial: MeshBasicMaterial;
-  private readonly emitterNozzleMaterial: MeshBasicMaterial;
   private readonly emitterBarGeometry: CylinderGeometry;
   private readonly emitterBarMesh: Mesh<CylinderGeometry, MeshBasicMaterial>;
 
@@ -204,7 +203,6 @@ export class WindTunnel {
   private readonly spineCurr = new Vector3();
   private readonly spinePrev = new Vector3();
   private readonly spineDir = new Vector3();
-  private readonly spineMid = new Vector3();
   private readonly ribbonTan = new Vector3();
 
   private opacity = 0;
@@ -238,12 +236,6 @@ export class WindTunnel {
     this.emitterBarGeometry = new CylinderGeometry(0.012, 0.012, 2.2, 10);
     this.emitterBarMaterial = new MeshBasicMaterial({
       color: "#8fa7c7",
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    this.emitterNozzleMaterial = new MeshBasicMaterial({
-      color: "#e59a3c",
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -407,7 +399,6 @@ export class WindTunnel {
     const centerZ = (field.tightMin.z + field.tightMax.z) * 0.5;
 
     this.emitterBarMaterial.opacity = this.opacity * 0.28;
-    this.emitterNozzleMaterial.opacity = this.opacity * 0.55;
 
     let offsetY = centerY;
     let offsetZ = centerZ;
@@ -605,10 +596,15 @@ export class WindTunnel {
             ribbonPhase;
           const swirlSign = z >= centerZ ? 1 : -1;
 
-          // Alternating Kármán vortex shedding + spanwise roll-up curl
-          this.spineDir.y += Math.sin(karmanPhase) * eddyAmp;
-          this.spineDir.z +=
-            Math.cos(karmanPhase * 0.86) * eddyAmp * 0.82 * swirlSign;
+          // Alternating Kármán vortex shedding + spanwise roll-up curl aligned to flow basis
+          this.spineDir.addScaledVector(
+            this.flowUp,
+            Math.sin(karmanPhase) * eddyAmp,
+          );
+          this.spineDir.addScaledVector(
+            this.side,
+            Math.cos(karmanPhase * 0.86) * eddyAmp * 0.82 * swirlSign,
+          );
           this.spineDir.normalize();
 
           wakeAccum = clamp01(
@@ -668,11 +664,8 @@ export class WindTunnel {
 
         this.spinePrev.copy(this.spineCurr);
 
-        // Midpoint step forward along spine
+        // Step forward along spine
         const stepLen = RIBBON_STEP * (1 + localSuction * 0.14 - localTurb * 0.08);
-        this.spineMid
-          .copy(this.spineCurr)
-          .addScaledVector(this.spineDir, stepLen * 0.5);
         this.spineCurr.addScaledVector(this.spineDir, stepLen);
       }
     }
@@ -906,18 +899,22 @@ export class WindTunnel {
           this.seeds[i] * Math.PI * 2 -
           input.timeSeconds * (5.2 + speedNorm * 5.0);
 
-        // Counter-rotating swirling eddy forces in wake cone
+        // Counter-rotating swirling eddy forces in wake cone aligned to flow basis
         const swirlDir = dz >= 0 ? 1 : -1;
-        this.velocity.y +=
+        this.velocity.addScaledVector(
+          this.flowUp,
           (Math.sin(phase) * 0.95 + (dz / (Math.sqrt(wakeRadiusSq) + 0.1)) * swirlDir * 0.55) *
-          wakeStrength *
-          deltaSeconds *
-          1.4;
-        this.velocity.z +=
+            wakeStrength *
+            deltaSeconds *
+            1.4,
+        );
+        this.velocity.addScaledVector(
+          this.side,
           (Math.cos(phase * 0.85) * 0.95 - (dy / (Math.sqrt(wakeRadiusSq) + 0.1)) * swirlDir * 0.55) *
-          wakeStrength *
-          deltaSeconds *
-          1.4;
+            wakeStrength *
+            deltaSeconds *
+            1.4,
+        );
         this.velocity.normalize();
 
         pressureTarget = Math.max(
@@ -986,7 +983,6 @@ export class WindTunnel {
     this.vortexRibbons.material.dispose();
     this.emitterBarGeometry.dispose();
     this.emitterBarMaterial.dispose();
-    this.emitterNozzleMaterial.dispose();
     this.geometry.dispose();
     this.material.dispose();
   }

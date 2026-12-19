@@ -78,8 +78,7 @@ function mergeGeometries(geometries: BufferGeometry[]): BufferGeometry {
   let totalVertices = 0;
   let totalIndices = 0;
 
-  const prepared = geometries.map((raw) => {
-    const g = raw.index ? raw : raw;
+  const prepared = geometries.map((g) => {
     if (!g.getAttribute("normal")) {
       g.computeVertexNormals();
     }
@@ -93,7 +92,7 @@ function mergeGeometries(geometries: BufferGeometry[]): BufferGeometry {
   const positions = new Float32Array(totalVertices * 3);
   const normals = new Float32Array(totalVertices * 3);
   const indices =
-    totalVertices > 65535
+    totalVertices >= 65535
       ? new Uint32Array(totalIndices)
       : new Uint16Array(totalIndices);
 
@@ -291,8 +290,18 @@ export class WingSkeleton {
   private sparsMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
   private nodesMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
   private flaps: ArticulatedFlap[] = [];
+  private enabled = true;
 
   private readonly scratchNodeMatrix = new Matrix4();
+
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.group.visible = false;
+      this.laserScanRing.visible = false;
+      this.laserScanOuter.visible = false;
+    }
+  }
 
   public constructor(preset: PresetId) {
     this.group.name = "wing-aerospace-skeleton";
@@ -921,6 +930,13 @@ export class WingSkeleton {
     slicerHeight: number;
     groupMatrixWorld: Matrix4;
   }): void {
+    if (!this.enabled) {
+      this.group.visible = false;
+      this.laserScanRing.visible = false;
+      this.laserScanOuter.visible = false;
+      return;
+    }
+
     const bundles: SkeletonUniforms[] = [
       this.ribBundle.uniforms,
       this.sparBundle.uniforms,

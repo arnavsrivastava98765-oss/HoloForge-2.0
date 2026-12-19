@@ -191,8 +191,8 @@ export class AeroMetrics {
         separationIntegral += area * (-incidence - 0.32);
       }
 
-      // Lift from the pressure differential projected onto the lift axis.
-      const liftComponent = this.faceNormal.dot(this.lift);
+      // Pressure pushes inward along -faceNormal, so windward bottom faces create positive lift (+Y).
+      const liftComponent = -this.faceNormal.dot(this.lift);
       liftIntegral += area * liftComponent * incidence;
 
       minX = Math.min(minX, this.a.x, this.b.x, this.c.x);
@@ -207,10 +207,16 @@ export class AeroMetrics {
       return this.emptySnapshot();
     }
 
-    // Scene units -> real millimetres, driven by the preset's real width & live display scale.
+    // Scene units -> real millimetres, matched canonically to max bounding span
+    // so AeroMetrics, Laser Caliper, and STL/OBJ/GLB export agree identically.
     const safeScale = clamp(displayScale, 0.4, 2.2);
-    const sceneWidth = Math.max(1e-6, maxX - minX);
-    const mmPerUnit = (realWidthMm * safeScale) / sceneWidth;
+    const maxSceneSpan = Math.max(
+      1e-6,
+      maxX - minX,
+      maxY - minY,
+      maxZ - minZ,
+    );
+    const mmPerUnit = (realWidthMm * safeScale) / maxSceneSpan;
     const cmPerUnit = mmPerUnit / 10;
 
     const frontalAreaCm2 = frontalArea * cmPerUnit * cmPerUnit;
@@ -314,6 +320,7 @@ export class AeroMetrics {
 
     const snapshot: AeroMetricsSnapshot = {
       dragCoefficient: safeNumber(dragCoefficient, 0),
+      liftCoefficient: safeNumber(liftCoefficient, 0),
       liftToDragRatio: safeNumber(liftToDragRatio, 0),
       frontalAreaCm2: safeNumber(frontalAreaCm2, 0),
       volumeCm3: safeNumber(volumeCm3, 0),
@@ -353,6 +360,7 @@ export class AeroMetrics {
   private emptySnapshot(): AeroMetricsSnapshot {
     const snapshot: AeroMetricsSnapshot = {
       dragCoefficient: 0,
+      liftCoefficient: 0,
       liftToDragRatio: 0,
       frontalAreaCm2: 0,
       volumeCm3: 0,

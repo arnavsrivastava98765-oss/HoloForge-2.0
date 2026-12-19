@@ -74,6 +74,8 @@ export type CameraPresetId =
 
 export type ChallengeGrade = "C" | "B" | "A" | "S-Spec";
 
+export type SymmetryAxis = "x" | "z";
+
 export interface BrushSettings {
   tool: SculptTool;
   radius: number;
@@ -119,6 +121,7 @@ export interface ShakeDriverBreakdown {
 
 export interface AeroMetricsSnapshot {
   dragCoefficient: number;
+  liftCoefficient?: number;
   liftToDragRatio: number;
   frontalAreaCm2: number;
   volumeCm3: number;
@@ -234,6 +237,7 @@ export interface PresetMeta {
   code: string;
   description: string;
   realWidthMm: number;
+  symmetryAxis: SymmetryAxis;
   hotkey: "1" | "2" | "3" | "4" | "5";
 }
 
