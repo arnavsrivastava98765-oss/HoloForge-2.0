@@ -47,9 +47,9 @@ export type OpticalFinishId =
   | "cobalt-stealth";
 
 export type StudioMoodId =
+  | "obsidian-noir"
   | "golden-atelier"
   | "arctic-studio"
-  | "obsidian-noir"
   | "sunset-atelier"
   | "emerald-vault"
   | "cyber-neon"
@@ -68,6 +68,8 @@ export interface StudioCustomSurface {
 
 export type CameraPresetId =
   | "hero"
+  | "leading-edge"
+  | "vortex"
   | "mirror-glide"
   | "macro-ribs"
   | "aero-plan";

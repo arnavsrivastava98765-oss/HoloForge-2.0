@@ -55,23 +55,23 @@ export const OPTICAL_FINISH_PROFILES: Record<OpticalFinishId, OpticalFinishProfi
     skeletonVisibility: 1.0,
   },
   "smoked-carbon": {
-    coreDark: "#030406",
-    coreLit: "#0d1015",
-    rimBase: "#222933",
-    rimAccent: "#6c788a",
-    rimHot: "#d4dfee",
-    backAbsorb: "#020305",
-    coreOpacity: 0.90,
-    frostStrength: 0.14,
+    coreDark: "#020304",
+    coreLit: "#07090d",
+    rimBase: "#1e242e",
+    rimAccent: "#6c7a8e",
+    rimHot: "#f4f7fc",
+    backAbsorb: "#010203",
+    coreOpacity: 0.99,
+    frostStrength: 0.05,
     weaveStrength: 1.0,
     anisoStrength: 0.0,
     forgedStrength: 0.0,
-    metallic: 0.16,
-    iridescenceStrength: 0.18,
-    clearcoatStrength: 0.78,
-    dispersionStrength: 0.24,
-    glowStrength: 0.85,
-    skeletonVisibility: 0.22,
+    metallic: 0.30,
+    iridescenceStrength: 0.08,
+    clearcoatStrength: 0.85,
+    dispersionStrength: 0.12,
+    glowStrength: 0.65,
+    skeletonVisibility: 0.06,
   },
   "liquid-chrome": {
     coreDark: "#0c0f14",
@@ -576,9 +576,10 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     vec3 deepCore = uCoreDark;
     vec3 litCore = uCoreLit * mix(fineBrush, 0.84 + 0.30 * anisoGroove, uAnisoStrength);
     if (uWeaveStrength > 0.01) {
-      vec3 carbonDark = vec3(0.012, 0.014, 0.018);
-      vec3 carbonTow = vec3(0.11, 0.13, 0.165) * (0.28 + carbon.y * 1.15);
-      litCore = mix(litCore, mix(carbonDark, carbonTow, carbon.x), uWeaveStrength * 0.96);
+      // Linear-space deep jet-black 2x2 twill carbon weave (avoids washed pale grey after sRGB gamma)
+      vec3 carbonDark = vec3(0.0022, 0.0026, 0.0034);
+      vec3 carbonTow = vec3(0.018, 0.022, 0.029) * (0.35 + carbon.y * 1.15);
+      litCore = mix(litCore, mix(carbonDark, carbonTow, carbon.x), uWeaveStrength * 0.98);
     }
     if (uForgedStrength > 0.01) {
       vec3 forgedDark = vec3(0.012, 0.013, 0.016);
@@ -605,10 +606,10 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
     }
 
     // Crisp optical clearcoat softbox ribbons gliding across curved airfoil camber
-    color += studioClearcoat * (0.18 + fresnel * mix(0.52, 0.30, compositeDamp) + specSheen * 0.24) * uClearcoatStrength * mix(0.72, 1.25, clamp((uGlowStrength - 0.3) / 1.5, 0.0, 1.0));
+    color += studioClearcoat * (0.14 + fresnel * mix(0.50, 0.26, compositeDamp) + specSheen * 0.22) * uClearcoatStrength * mix(0.68, 1.15, clamp((uGlowStrength - 0.3) / 1.5, 0.0, 1.0));
     // Carbon twill fiber & forged gold leaf specular sparkle under clearcoat resin
     if (uWeaveStrength > 0.01) {
-      color += studioClearcoat * (0.04 + carbon.y * 0.44) * (0.25 + specSheen * 0.75) * uWeaveStrength;
+      color += studioClearcoat * (0.03 + carbon.y * 0.28) * (0.22 + specSheen * 0.78) * uWeaveStrength;
     }
     if (uForgedStrength > 0.01) {
       color += vec3(1.0, 0.80, 0.36) * forged.y * (0.26 + specSheen * 0.95 + fresnel * 0.42) * uForgedStrength;
@@ -688,13 +689,16 @@ const HOLOGRAM_FRAGMENT = /* glsl */ `
       aeroTint += streakTint * shearStreaks * 0.32;
 
       float maskWeight = clamp(
-        suctionMask * 0.36 + compressMask * 0.50 + stagMask * 0.66 + wakeMask * 0.28,
+        suctionMask * 0.22 + compressMask * 0.34 + stagMask * 0.44 + wakeMask * 0.14,
         0.0,
-        0.70
+        0.42
       );
-      color = mix(color, color * 0.52 + aeroTint, maskWeight * uWindOverlay);
-      color += aeroTint * 0.20 * uWindOverlay;
-      aeroAlphaBoost = maskWeight * 0.12 * uWindOverlay;
+      // Keep hero material finishes pure and glossy even when wind flows;
+      // full thermal pressure visualization lives in Heatmap mode.
+      float subtleAero = uWindOverlay * 0.18;
+      color = mix(color, color * 0.88 + aeroTint, maskWeight * subtleAero);
+      color += aeroTint * 0.06 * uWindOverlay;
+      aeroAlphaBoost = maskWeight * 0.03 * uWindOverlay;
     }
 
     // Finish-calibrated translucency (half-transparent glass vs satin opaque carbon/chrome/titanium)
@@ -876,7 +880,7 @@ function createSurfaceUniforms(): SurfaceUniforms {
   const def = OPTICAL_FINISH_PROFILES["champagne-glass"];
   return {
     uTime: { value: 0 },
-    uOpacity: { value: 0.90 },
+    uOpacity: { value: 1.0 },
     uBaseColor: { value: new Color("#16110c") },
     uEdgeColor: { value: new Color("#e2b872") },
     uFresnelPower: { value: 2.65 },
@@ -1794,35 +1798,35 @@ const RIBBON_FRAGMENT = /* glsl */ `
     float pressure = clamp(vState.y, 0.0, 1.0);
     float turbulence = clamp(vState.z, 0.0, 1.0);
 
-    float phase = vUv.x * 9.5 - uTime * uFlowSpeed + vSeed * 23.0;
-    float wispMain = noise2(vec2(phase * 1.4, vUv.y * 2.6 + vSeed * 11.0));
-    float wispFine = noise2(vec2(phase * 3.1 + turbulence * 1.8, vUv.y * 5.2 - uTime * 1.2));
-    float pulse = 0.72 + 0.28 * sin(phase * 2.6 + wispMain * 3.2);
+    float phase = vUv.x * 8.5 - uTime * uFlowSpeed + vSeed * 23.0;
+    float wispMain = noise2(vec2(phase * 1.25, vUv.y * 2.8 + vSeed * 11.0));
+    float wispFine = noise2(vec2(phase * 2.9 + turbulence * 1.6, vUv.y * 5.0 - uTime * 1.1));
+    float pulse = 0.78 + 0.22 * sin(phase * 2.2 + wispMain * 2.8);
 
-    float coreTightness = mix(9.2, 3.6, turbulence);
+    float coreTightness = mix(10.5, 4.2, turbulence);
     float core = exp(-across * across * coreTightness);
-    float mist = smoothstep(1.0, 0.05, across) * mix(0.42, 0.78, wispMain);
-    float breakup = mix(1.0, 0.52 + wispFine * 0.68, turbulence);
+    float mist = smoothstep(1.0, 0.08, across) * mix(0.24, 0.56, wispMain);
+    float breakup = mix(1.0, 0.54 + wispFine * 0.62, turbulence);
 
-    vec3 laminarColor   = vec3(0.10, 0.56, 0.92);
-    vec3 suctionColor   = vec3(0.05, 0.78, 0.48);
-    vec3 compressColor  = vec3(0.96, 0.42, 0.03);
-    vec3 turbulentColor = vec3(0.96, 0.08, 0.14);
+    // Dark-bay photographic vapor ramp (silver-white core, soft glacial acceleration, restrained amber wake)
+    vec3 darkLaminar   = vec3(0.74, 0.80, 0.88);
+    vec3 darkSuction   = vec3(0.46, 0.76, 0.92);
+    vec3 darkCompress  = vec3(0.92, 0.64, 0.30);
+    vec3 darkTurbulent = vec3(0.90, 0.30, 0.24);
+    vec3 darkColor = mix(darkLaminar, darkSuction, smoothstep(0.26, 0.76, suction));
+    darkColor = mix(darkColor, darkCompress, smoothstep(0.38, 0.74, pressure));
+    darkColor = mix(darkColor, darkTurbulent, smoothstep(0.44, 0.82, max(turbulence, pressure * 0.88)));
 
-    vec3 color = mix(laminarColor, suctionColor, smoothstep(0.18, 0.66, suction));
-    color = mix(color, compressColor, smoothstep(0.28, 0.64, pressure));
-    color = mix(color, turbulentColor, smoothstep(0.32, 0.70, max(turbulence, pressure * 0.88)));
+    vec3 coreColor = darkColor * (0.94 + core * 0.28);
 
-    vec3 coreColor = color * (1.0 + core * 0.68) + vec3(0.16, 0.22, 0.28) * core * (1.0 - turbulence * 0.7);
-
-    float endFade = smoothstep(0.0, 0.08, vUv.x) * (1.0 - smoothstep(0.84, 1.0, vUv.x));
-    float alpha = (core * 0.58 + mist * 0.24) * pulse * breakup * endFade * uOpacity * uDensity;
+    float endFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
+    float alpha = (core * 0.26 + mist * 0.13) * pulse * breakup * endFade * uOpacity * uDensity;
 
     if (alpha < 0.004) {
       discard;
     }
 
-    gl_FragColor = vec4(coreColor * (0.76 + core * 0.36), clamp(alpha, 0.0, 0.88));
+    gl_FragColor = vec4(coreColor, clamp(alpha, 0.0, 0.40));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -1848,7 +1852,7 @@ export function createStreamRibbonMaterial(
     uTime: { value: 0 },
     uOpacity: { value: 0 },
     uFlowSpeed: { value: 3.4 },
-    uDensity: { value: 0.85 },
+    uDensity: { value: 0.55 },
     uWidthScale: { value: widthScale },
   };
 
@@ -1859,7 +1863,7 @@ export function createStreamRibbonMaterial(
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
   });
   material.name = "cfd-smoke-ribbons";
 
@@ -1903,14 +1907,14 @@ const PARTICLE_FRAGMENT = /* glsl */ `
   varying float vAlpha;
 
   vec3 flowRamp(float t) {
-    vec3 laminar    = vec3(0.14, 0.58, 0.92);
-    vec3 suction    = vec3(0.06, 0.78, 0.50);
-    vec3 compress   = vec3(0.96, 0.44, 0.04);
-    vec3 turbulent  = vec3(0.96, 0.10, 0.15);
+    vec3 laminar    = vec3(0.76, 0.83, 0.92);
+    vec3 suction    = vec3(0.32, 0.74, 0.94);
+    vec3 compress   = vec3(0.95, 0.58, 0.18);
+    vec3 turbulent  = vec3(0.94, 0.22, 0.20);
 
-    vec3 color = mix(laminar, suction, smoothstep(0.20, 0.44, t));
-    color = mix(color, compress, smoothstep(0.44, 0.68, t));
-    color = mix(color, turbulent, smoothstep(0.68, 0.90, t));
+    vec3 color = mix(laminar, suction, smoothstep(0.22, 0.50, t));
+    color = mix(color, compress, smoothstep(0.50, 0.74, t));
+    color = mix(color, turbulent, smoothstep(0.74, 0.94, t));
     return color;
   }
 
@@ -1950,7 +1954,7 @@ export function createParticleMaterial(
   pixelRatio: number,
 ): ParticleMaterialBundle {
   const uniforms: ParticleUniforms = {
-    uSize: { value: 4.8 },
+    uSize: { value: 1.9 },
     uPixelRatio: { value: pixelRatio },
     uOpacity: { value: 0 },
   };
@@ -1993,6 +1997,7 @@ const GRID_FRAGMENT = /* glsl */ `
   uniform float uBeamIntensity;
   uniform float uWindActive;
   uniform vec3  uMirrorAccent;
+  uniform vec3  uFloorColor;
 
   varying vec2 vUv;
   varying vec3 vWorldPosition;
@@ -2026,65 +2031,61 @@ const GRID_FRAGMENT = /* glsl */ `
 
     vec3 viewDir = normalize(cameraPosition - vWorldPosition);
     float ndotv = clamp(viewDir.y, 0.0, 1.0);
-    float floorFresnel = pow(max(1.0 - ndotv, 1e-4), 3.1);
+    float floorFresnel = pow(max(1.0 - ndotv, 1e-4), 3.0);
 
-    // Satin brushed dark-obsidian mirror lacquer micro-roughness texture
-    float satinGrain = floorNoise(vWorldPosition.xz * 2.4) * 0.55
-      + floorNoise(vWorldPosition.xz * 7.8 + vec2(3.2, -1.7)) * 0.30
-      + floorNoise(vec2(dist * 9.5, angle * 18.0)) * 0.15;
+    // Subtle micro-concrete / satin lacquer roughness texture
+    float satinGrain = floorNoise(vWorldPosition.xz * 2.6) * 0.55
+      + floorNoise(vWorldPosition.xz * 8.4 + vec2(3.2, -1.7)) * 0.30
+      + floorNoise(vec2(dist * 7.5, angle * 12.0)) * 0.15;
 
-    // 1. Deep piano-black smoked-obsidian studio lacquer base with subtle Fresnel studio reflections
-    vec3 obsidianBase = vec3(0.008, 0.009, 0.011);
-    vec3 refl = reflect(-viewDir, normalize(vec3((satinGrain - 0.5) * 0.038, 1.0, (satinGrain - 0.5) * 0.038)));
-    float softboxStrip = smoothstep(0.16, 0.72, refl.y) * exp(-pow(refl.z * 2.6, 2.0));
-    float coolCyclo = pow(max(dot(refl, normalize(vec3(-0.84, 0.30, 0.44))), 0.0), 6.0);
-    vec3 studioRefl = vec3(0.062, 0.058, 0.052) * softboxStrip + vec3(0.026, 0.038, 0.056) * coolCyclo;
-
-    // 2. Refined roughness-blurred mirrored reflection of the glowing emitter & floating hologram silhouette
     vec2 p = vWorldPosition.xz;
     float plinthR = length(p);
-    float apertureMirror = exp(-pow((plinthR - 1.56) * 1.15, 2.0)) * smoothstep(1.38, 1.62, plinthR);
-    float broadAura = exp(-plinthR * plinthR * 0.16) * smoothstep(1.36, 1.88, plinthR);
 
-    vec2 modelP = p - uModelOffset.xz * 1.15;
-    float spanAxis = max(uModelSpan * 1.12, 0.85);
-    float wingEllipse = length(vec2(modelP.x / 0.88, modelP.y / spanAxis));
-    float wingMirror = exp(-wingEllipse * wingEllipse * 1.55) * smoothstep(1.44, 1.92, plinthR);
-    float shimmer = 0.88 + 0.12 * satinGrain;
+    // Architectural bay reflection: sharp overhead softbox strip in mirror floor
+    vec3 refl = reflect(-viewDir, normalize(vec3((satinGrain - 0.5) * 0.028, 1.0, (satinGrain - 0.5) * 0.028)));
+    float softboxBlade = smoothstep(0.14, 0.78, refl.y) * exp(-pow(refl.z * 3.2, 2.0));
+    float sideStrip = pow(max(dot(refl, normalize(vec3(-0.84, 0.28, 0.44))), 0.0), 7.0);
 
-    vec3 accentRefl = uMirrorAccent * (apertureMirror * 0.20 + broadAura * 0.08 + wingMirror * 0.16)
-      * uBeamIntensity * shimmer * (0.52 + floorFresnel * 0.70);
+    // Soft grounded specimen contact shadow ellipse directly beneath wing
+    vec2 modelP = p - uModelOffset.xz * 1.05;
+    float spanAxis = max(uModelSpan * 0.92, 0.72);
+    float wingEllipse = length(vec2(modelP.x / 0.92, modelP.y / spanAxis));
+    float contactShadow = exp(-wingEllipse * wingEllipse * 1.85);
+    float broadShadow = exp(-wingEllipse * wingEllipse * 0.52);
 
-    vec3 windMirrorTint = vec3(0.06, 0.38, 0.58) * broadAura * uWindActive * (0.12 + floorFresnel * 0.24) * shimmer;
+    // Pure dark architectural obsidian bay mirror floor
+    vec3 darkStudioRefl = vec3(0.088, 0.092, 0.098) * softboxBlade + vec3(0.028, 0.036, 0.048) * sideStrip;
+    vec3 baseFloor = uFloorColor + darkStudioRefl * (0.34 + floorFresnel * 0.95);
 
-    // 3. Grounded ambient contact-occlusion shadow ring beneath the heavy obsidian plinth
+    float apertureMirror = exp(-pow((plinthR - 1.56) * 1.25, 2.0)) * smoothstep(1.38, 1.62, plinthR);
+    float broadAura = exp(-plinthR * plinthR * 0.14) * smoothstep(1.36, 1.88, plinthR);
+    float shimmer = 0.90 + 0.10 * satinGrain;
+
+    vec3 accentRefl = uMirrorAccent * (apertureMirror * 0.14 + broadAura * 0.045)
+      * uBeamIntensity * shimmer * (0.50 + floorFresnel * 0.65);
+
+    vec3 windRefl = vec3(0.24, 0.42, 0.58) * broadAura * uWindActive * (0.06 + floorFresnel * 0.14);
+
+    // Grounded specimen contact shadow ellipse
+    float shadowFactor = 1.0 - contactShadow * 0.48 - broadShadow * 0.22;
     float aoRing = smoothstep(1.36, 1.58, plinthR) * (1.0 - smoothstep(1.58, 2.06, plinthR));
 
-    // 4. Refined architectural radial datum rings & cardinal ticks etched inside the dark glass floor
-    float ringPhase = fract(dist / uRingSpacing - uTime * 0.025);
-    float rings = (smoothstep(0.958, 1.0, ringPhase) + smoothstep(0.042, 0.0, ringPhase))
-      * smoothstep(1.58, 1.90, plinthR);
-
-    float spokePhase = fract((angle / 6.2831853) * uSpokeCount);
-    float spokes = (smoothstep(0.988, 1.0, spokePhase) + smoothstep(0.012, 0.0, spokePhase))
-      * smoothstep(1.62, 2.15, plinthR);
-
-    float cardinalPhase = fract((angle / 6.2831853) * 12.0);
-    float cardinals = (smoothstep(0.985, 1.0, cardinalPhase) + smoothstep(0.015, 0.0, cardinalPhase))
-      * smoothstep(1.60, 1.82, plinthR)
-      * (1.0 - smoothstep(0.84, 0.94, radial));
+    // Whisper-quiet hairline datum rings (zero spoke clutter)
+    float ringPhase = fract(dist / (uRingSpacing * 1.45));
+    float rings = (smoothstep(0.986, 1.0, ringPhase) + smoothstep(0.014, 0.0, ringPhase))
+      * smoothstep(1.58, 1.85, plinthR)
+      * (1.0 - smoothstep(0.45, 0.72, radial));
 
     float brushDist = length(p - uBrushPoint.xz);
-    float brushBeacon = uBrushActive * (1.0 - smoothstep(0.0, 1.65, brushDist)) * 0.42;
+    float brushBeacon = uBrushActive * (1.0 - smoothstep(0.0, 1.65, brushDist)) * 0.34;
 
-    float etchStrength = rings * 0.32 + spokes * 0.11 + cardinals * 0.28 + brushBeacon;
-    vec3 etchColor = mix(uColor, uMirrorAccent, clamp(cardinals * 0.48 + brushBeacon, 0.0, 0.85)) * etchStrength * 0.34;
+    float etchStrength = rings * 0.22 + brushBeacon;
+    vec3 etchColor = mix(uColor, uMirrorAccent, clamp(brushBeacon * 1.4, 0.0, 0.8)) * etchStrength * 0.42;
 
-    vec3 color = obsidianBase + studioRefl * (0.38 + floorFresnel * 0.88) + accentRefl + windMirrorTint + etchColor;
-    color *= (1.0 - aoRing * 0.62);
+    vec3 color = (baseFloor + accentRefl + windRefl + etchColor) * shadowFactor * (1.0 - aoRing * 0.55);
 
-    float edgeFade = 1.0 - smoothstep(0.32, 0.98, radial);
-    float alpha = clamp(edgeFade * (0.88 + etchStrength * 0.12), 0.0, 0.96);
+    float edgeFade = 1.0 - smoothstep(0.38, 0.98, radial);
+    float alpha = clamp(edgeFade * (0.94 + etchStrength * 0.06), 0.0, 0.98);
 
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
@@ -2105,6 +2106,7 @@ export interface GridUniforms {
   uBeamIntensity: { value: number };
   uWindActive: { value: number };
   uMirrorAccent: { value: Color };
+  uFloorColor: { value: Color };
 }
 
 export function createFloorGridMaterial(): {
@@ -2124,6 +2126,7 @@ export function createFloorGridMaterial(): {
     uBeamIntensity: { value: 1 },
     uWindActive: { value: 0 },
     uMirrorAccent: { value: new Color("#d69e52") },
+    uFloorColor: { value: new Color("#06070a") },
   };
 
   const material = new ShaderMaterial({

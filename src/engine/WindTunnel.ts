@@ -212,11 +212,11 @@ export class WindTunnel {
     this.random = mulberry32(0x5eed1234);
     this.group.name = "holoforge-ultra-wind-tunnel";
 
-    // Layer 1: Volumetric F1 Smoke Streamline Ribbons
+    // Layer 1: Volumetric F1 Smoke Streamline Ribbons (silky tapered vapor wisps)
     this.smokeRibbons = allocateRibbonBatch(
       RIBBON_COUNT,
       RIBBON_SEGMENTS,
-      1.0,
+      0.38,
       "cfd-smoke-streamlines",
       0,
     );
@@ -226,7 +226,7 @@ export class WindTunnel {
     this.vortexRibbons = allocateRibbonBatch(
       VORTEX_COUNT,
       VORTEX_SEGMENTS,
-      0.85,
+      0.34,
       "cfd-wingtip-vortices",
       97,
     );
@@ -352,10 +352,10 @@ export class WindTunnel {
     }
     const density = clamp(input.smokeDensity, 0.3, 1);
 
-    this.uniforms.uOpacity.value = this.opacity * (0.52 + density * 0.48);
-    this.smokeRibbons.uniforms.uOpacity.value = this.opacity;
+    this.uniforms.uOpacity.value = this.opacity * (0.14 + density * 0.22);
+    this.smokeRibbons.uniforms.uOpacity.value = this.opacity * 0.92;
     this.smokeRibbons.uniforms.uDensity.value = density;
-    this.vortexRibbons.uniforms.uOpacity.value = this.opacity * (0.45 + input.wakeIntensity * 0.55);
+    this.vortexRibbons.uniforms.uOpacity.value = this.opacity * (0.20 + input.wakeIntensity * 0.34);
     this.vortexRibbons.uniforms.uDensity.value = density;
 
     const visible = input.enabled || this.opacity > 0.008;
@@ -398,7 +398,7 @@ export class WindTunnel {
     const centerY = (field.tightMin.y + field.tightMax.y) * 0.5;
     const centerZ = (field.tightMin.z + field.tightMax.z) * 0.5;
 
-    this.emitterBarMaterial.opacity = this.opacity * 0.28;
+    this.emitterBarMaterial.opacity = 0;
 
     let offsetY = centerY;
     let offsetZ = centerZ;
@@ -464,13 +464,13 @@ export class WindTunnel {
         const localTotal = r < 14 ? 14 : 7;
         const t = localTotal > 1 ? (localIdx / (localTotal - 1)) * 2 - 1 : 0;
 
-        emitY = centerY + t * Math.max(0.82, halfHeight * 1.95);
+        emitY = centerY + t * Math.max(0.56, halfHeight * 1.32);
         const sweepCenter = centerZ + input.rakeOffset * halfSpan * 0.92;
         emitZ =
           sheetIndex === 0
             ? sweepCenter
-            : sweepCenter + sheetIndex * Math.min(1.25, halfSpan * 0.62);
-        baseWidth = sheetIndex === 0 ? 0.046 : 0.036;
+            : sweepCenter + sheetIndex * Math.min(1.05, halfSpan * 0.54);
+        baseWidth = sheetIndex === 0 ? 0.036 : 0.028;
       } else if (input.rakeMode === "grid") {
         // 7 spanwise columns × 4 vertical layers covering full cross-section
         const cols = 7;

@@ -46,6 +46,8 @@ export interface StudioMoodPalette {
   causticIntensity: number;
   softboxKeyTint: string;
   softboxRimTint: string;
+  backgroundHex?: string;
+  floorBase?: string;
 }
 
 export const STUDIO_MOOD_PALETTES: Record<StudioMoodId, StudioMoodPalette> = {
@@ -90,24 +92,26 @@ export const STUDIO_MOOD_PALETTES: Record<StudioMoodId, StudioMoodPalette> = {
     softboxRimTint: "#9ed4ff",
   },
   "obsidian-noir": {
-    fogColor: "#030406",
-    fogDensity: 0.044,
-    exposure: 1.02,
-    keyColor: "#f4eee6",
-    keyIntensity: 1.75,
-    rimColor: "#c8d4e6",
-    rimIntensity: 1.65,
-    hemiSky: "#5f6b7e",
-    hemiGround: "#030304",
-    hemiIntensity: 0.42,
-    emitterColor: "#d6ad74",
-    emitterBaseIntensity: 1.35,
-    mirrorAccent: "#9a8262",
-    causticPrimary: "#c2945a",
-    causticSecondary: "#869ab8",
-    causticIntensity: 0.56,
-    softboxKeyTint: "#ece8e1",
-    softboxRimTint: "#b8c7dc",
+    fogColor: "#020305",
+    fogDensity: 0.038,
+    exposure: 1.14,
+    keyColor: "#f8f6f2",
+    keyIntensity: 2.35,
+    rimColor: "#dce6f4",
+    rimIntensity: 1.95,
+    hemiSky: "#7d8b9e",
+    hemiGround: "#030406",
+    hemiIntensity: 0.56,
+    emitterColor: "#e5a654",
+    emitterBaseIntensity: 1.25,
+    mirrorAccent: "#cfa164",
+    causticPrimary: "#d8a868",
+    causticSecondary: "#8ea4c2",
+    causticIntensity: 0.08,
+    softboxKeyTint: "#f7f5f0",
+    softboxRimTint: "#c8d6ea",
+    backgroundHex: "#020305",
+    floorBase: "#06070a",
   },
   "sunset-atelier": {
     fogColor: "#0b0508",
@@ -248,12 +252,13 @@ export function createStudioEnvironmentMap(
     addLightformer(new PlaneGeometry(7.2, 2.2), "#dff0ff", 2.2, [9.0, 2.4, -3.5]);
     addLightformer(new CircleGeometry(3.4, 36), "#b4e0ff", 2.05, [0, -6.5, 0]);
   } else if (mood === "obsidian-noir") {
-    // Low-key dramatic negative-fill stealth showcase with razor-thin light blades
-    addLightformer(new PlaneGeometry(11.5, 1.35), "#f6f0e8", 3.6, [0.6, 7.6, 1.0]);
-    addLightformer(new PlaneGeometry(9.5, 1.2), "#dce6f5", 2.9, [-2.5, 2.4, -9.4]);
-    addLightformer(new PlaneGeometry(6.5, 1.1), "#e8c088", 2.5, [9.2, 2.0, -3.2]);
-    addLightformer(new PlaneGeometry(5.5, 2.5), "#6c7e98", 0.72, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
-    addLightformer(new CircleGeometry(2.4, 36), "#d8ae74", 1.35, [0, -6.5, 0]);
+    // Bugatti / F1 wind-tunnel negative-fill bay: razor linear overhead & horizon softbox blades
+    addLightformer(new PlaneGeometry(14.0, 1.15), "#fbf9f5", 4.8, [0.4, 7.4, 0.8]);
+    addLightformer(new PlaneGeometry(11.5, 0.65), "#e8eef7", 3.6, [0.0, 6.2, -3.2]);
+    addLightformer(new PlaneGeometry(10.8, 1.1), "#dce6f6", 3.4, [-2.6, 2.2, -9.4]);
+    addLightformer(new PlaneGeometry(7.8, 0.95), "#f2c68a", 2.85, [9.2, 1.9, -3.0]);
+    addLightformer(new PlaneGeometry(6.4, 1.8), "#6e8099", 0.9, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
+    addLightformer(new CircleGeometry(2.8, 36), "#d8ad74", 1.1, [0, -6.5, 0]);
   } else if (mood === "sunset-atelier") {
     // Golden-hour Venetian copper overhead strip + magenta-rose horizon bounce + violet shadow cyclorama
     addLightformer(new PlaneGeometry(12.8, 2.6), "#ffe2c0", 3.4, [1.2, 7.0, 1.4]);

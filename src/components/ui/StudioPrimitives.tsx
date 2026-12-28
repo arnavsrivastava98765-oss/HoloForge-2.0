@@ -1,85 +1,152 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
 
-export const STUDIO_EASE = [0.16, 1, 0.3, 1] as const;
+export const STUDIO_EASE = [0.23, 1, 0.32, 1] as const;
 
 export const STUDIO_SPRING = {
   type: "spring",
-  stiffness: 430,
-  damping: 35,
-  mass: 0.72,
+  duration: 0.28,
+  bounce: 0,
+} as const;
+
+export const DRAWER_SPRING = {
+  type: "spring",
+  duration: 0.36,
+  bounce: 0,
 } as const;
 
 export const ZEN_SPRING = {
   type: "spring",
-  stiffness: 340,
-  damping: 34,
-  mass: 0.82,
+  duration: 0.32,
+  bounce: 0,
 } as const;
 
 /**
- * Subtle 1px GPU-composited hairline beam reserved for active hardware links.
+ * Shared Tooltip Group: first tooltip delays (450ms), subsequent tooltips inside the group are instant.
  */
-export function OrbitalBorderBeam({
-  size = 56,
-  duration = 5.5,
-  colorFrom = "#dce6f2",
-  colorTo = "#e59a3c",
-  borderWidth = 1,
-  radius = 12,
-}: {
-  size?: number;
-  duration?: number;
-  colorFrom?: string;
-  colorTo?: string;
-  borderWidth?: number;
-  radius?: number;
-}) {
-  const prefersReduced = useReducedMotion();
-  if (prefersReduced) {
-    return null;
-  }
+interface TooltipContextValue {
+  skipDelay: boolean;
+  notifyOpen: () => void;
+  notifyClose: () => void;
+}
+
+const TooltipGroupContext = createContext<TooltipContextValue>({
+  skipDelay: false,
+  notifyOpen: () => undefined,
+  notifyClose: () => undefined,
+});
+
+export function TooltipGroup({ children }: { children: ReactNode }) {
+  const [skipDelay, setSkipDelay] = useState(false);
+  const resetTimer = useRef<number | null>(null);
+
+  const notifyOpen = (): void => {
+    if (resetTimer.current !== null) {
+      window.clearTimeout(resetTimer.current);
+      resetTimer.current = null;
+    }
+    setSkipDelay(true);
+  };
+
+  const notifyClose = (): void => {
+    if (resetTimer.current !== null) {
+      window.clearTimeout(resetTimer.current);
+    }
+    resetTimer.current = window.setTimeout(() => {
+      setSkipDelay(false);
+      resetTimer.current = null;
+    }, 300);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (resetTimer.current !== null) {
+        window.clearTimeout(resetTimer.current);
+      }
+    };
+  }, []);
 
   return (
-    <div
-      className="pointer-events-none absolute inset-0 rounded-[inherit]"
-      style={{
-        padding: `${borderWidth}px`,
-        WebkitMask:
-          "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-        WebkitMaskComposite: "xor",
-        maskComposite: "exclude",
+    <TooltipGroupContext.Provider value={{ skipDelay, notifyOpen, notifyClose }}>
+      {children}
+    </TooltipGroupContext.Provider>
+  );
+}
+
+export function Tooltip({
+  label,
+  side = "bottom",
+  children,
+}: {
+  label: string;
+  side?: "top" | "bottom";
+  children: ReactNode;
+}) {
+  const prefersReduced = useReducedMotion();
+  const { skipDelay, notifyOpen, notifyClose } = useContext(TooltipGroupContext);
+  const [open, setOpen] = useState(false);
+  const posClass =
+    side === "top"
+      ? "bottom-full left-1/2 -translate-x-1/2 mb-2"
+      : "top-full left-1/2 -translate-x-1/2 mt-2";
+
+  return (
+    <span
+      className="relative inline-flex"
+      onMouseEnter={() => {
+        setOpen(true);
+        notifyOpen();
       }}
-      aria-hidden="true"
+      onMouseLeave={() => {
+        setOpen(false);
+        notifyClose();
+      }}
+      onFocus={() => {
+        setOpen(true);
+        notifyOpen();
+      }}
+      onBlur={() => {
+        setOpen(false);
+        notifyClose();
+      }}
     >
-      <motion.div
-        className="absolute aspect-square rounded-full"
-        style={{
-          width: size,
-          offsetPath: `rect(0 auto auto 0 round ${radius}px)`,
-          background: `linear-gradient(90deg, transparent, ${colorFrom}, ${colorTo})`,
-        }}
-        initial={{ offsetDistance: "0%" }}
-        animate={{ offsetDistance: ["0%", "100%"] }}
-        transition={{
-          repeat: Infinity,
-          ease: "linear",
-          duration,
-        }}
-      />
-    </div>
+      {children}
+      <AnimatePresence>
+        {open && (
+          <motion.span
+            role="tooltip"
+            initial={
+              prefersReduced || skipDelay
+                ? { opacity: 1 }
+                : { opacity: 0, y: side === "top" ? 4 : -4, filter: "blur(4px)" }
+            }
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            exit={{ opacity: 0, y: side === "top" ? 2 : -2 }}
+            transition={
+              prefersReduced || skipDelay
+                ? { duration: 0, delay: 0 }
+                : { duration: 0.16, delay: 0.45, ease: STUDIO_EASE }
+            }
+            className={`pointer-events-none absolute z-50 whitespace-nowrap rounded-lg px-2 py-1 font-sans text-[11px] font-medium text-[var(--ink-primary)] atelier-dock ${posClass}`}
+          >
+            {label}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
   );
 }
 
 /**
- * Pointer-reactive bead-blasted titanium blade with zero-rerender brushed-metal rim sheen.
+ * Calm layered-shadow surface panel (zero animated borders or neon glow).
  */
 interface SpotlightPanelProps extends HTMLMotionProps<"div"> {
   children: ReactNode;
@@ -92,46 +159,20 @@ interface SpotlightPanelProps extends HTMLMotionProps<"div"> {
 export function SpotlightPanel({
   children,
   className = "",
-  beam = false,
-  beamColorFrom = "#dce6f2",
-  beamColorTo = "#e59a3c",
-  onPointerMove,
+  beam: _beam,
+  beamColorFrom: _beamFrom,
+  beamColorTo: _beamTo,
   ...rest
 }: SpotlightPanelProps) {
-  const ref = useRef<HTMLDivElement | null>(null);
-
-  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const node = ref.current;
-    if (node) {
-      const rect = node.getBoundingClientRect();
-      node.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-      node.style.setProperty("--my", `${event.clientY - rect.top}px`);
-    }
-    onPointerMove?.(event);
-  };
-
   return (
-    <motion.div
-      ref={ref}
-      onPointerMove={handlePointerMove}
-      className={`titanium-blade ${className}`}
-      {...rest}
-    >
-      {beam && (
-        <OrbitalBorderBeam
-          size={72}
-          duration={6}
-          colorFrom={beamColorFrom}
-          colorTo={beamColorTo}
-        />
-      )}
+    <motion.div className={`atelier-surface ${className}`} {...rest}>
       {children}
     </motion.div>
   );
 }
 
 /**
- * Clean Swiss vertical mask reveal for specimen codes & titles (replaces chaotic scramble).
+ * Smooth text reveal without jittery character scrambles.
  */
 export function KineticDecode({
   text,
@@ -144,22 +185,20 @@ export function KineticDecode({
   const prefersReduced = useReducedMotion();
 
   return (
-    <span className="inline-flex overflow-hidden align-bottom">
-      <motion.span
-        key={text}
-        initial={prefersReduced ? false : { y: "72%", opacity: 0 }}
-        animate={{ y: "0%", opacity: 1 }}
-        transition={{ duration: 0.28, ease: STUDIO_EASE }}
-        className={`inline-block ${className}`}
-      >
-        {text}
-      </motion.span>
-    </span>
+    <motion.span
+      key={text}
+      initial={prefersReduced ? false : { opacity: 0, y: 4, filter: "blur(3px)" }}
+      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+      transition={{ duration: 0.22, ease: STUDIO_EASE }}
+      className={`inline-block ${className}`}
+    >
+      {text}
+    </motion.span>
   );
 }
 
 /**
- * Smoothly interpolated aerospace instrument readout for live numeric KPIs.
+ * Tabular-nums rolling readout for live aerodynamic metrics.
  */
 export function RollingMetric({
   value,
@@ -175,9 +214,7 @@ export function RollingMetric({
   const currentRef = useRef(value);
 
   useEffect(() => {
-    if (!Number.isFinite(value)) {
-      return;
-    }
+    if (!Number.isFinite(value)) return;
     if (prefersReduced || Math.abs(value - currentRef.current) < 1e-5) {
       currentRef.current = value;
       setDisplay(value);
@@ -186,7 +223,7 @@ export function RollingMetric({
 
     const startVal = currentRef.current;
     const delta = value - startVal;
-    const duration = 260;
+    const duration = 220;
     const startTime = performance.now();
     let raf = 0;
 
@@ -214,7 +251,7 @@ export function RollingMetric({
 }
 
 /**
- * Precision engraved hardware scrubber slider with subtle ruler tick backdrop.
+ * Precision hairline scrubber slider supporting both dark and daylight themes.
  */
 interface StudioSliderProps {
   min: number;
@@ -241,17 +278,13 @@ export function StudioSlider({
     ["--slider-pct" as string]: `${clampedPct}%`,
     ...(accentColor
       ? {
-          background: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} ${clampedPct}%, rgba(255, 255, 255, 0.1) ${clampedPct}%, rgba(255, 255, 255, 0.1) 100%)`,
+          background: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} ${clampedPct}%, var(--slider-track) ${clampedPct}%, var(--slider-track) 100%)`,
         }
       : {}),
   };
 
   return (
     <div className="relative flex h-5 items-center">
-      <div
-        className="pointer-events-none absolute inset-x-0.5 bottom-0.5 h-1 opacity-55 scrubber-ticks"
-        aria-hidden="true"
-      />
       <input
         type="range"
         min={min}
@@ -260,73 +293,9 @@ export function StudioSlider({
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         style={style}
-        className="relative z-10 w-full stark-slider"
+        className="w-full stark-slider"
         aria-label={ariaLabel}
       />
-    </div>
-  );
-}
-
-/**
- * Synchronized one-shot studio ignition sweep + precision titanium corner registration ticks.
- */
-export function CockpitCalibrationLayer({
-  zenMode = false,
-}: {
-  zenMode?: boolean;
-}) {
-  const prefersReduced = useReducedMotion();
-
-  return (
-    <div
-      className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
-      aria-hidden="true"
-    >
-      <motion.div
-        initial={prefersReduced ? false : { opacity: 0, scale: 1.015 }}
-        animate={{
-          opacity: zenMode ? 0.28 : 1,
-          scale: zenMode ? 1.01 : 1,
-        }}
-        transition={{ duration: 0.55, ease: STUDIO_EASE }}
-        className="absolute inset-0"
-      >
-        <div
-          className={`hidden lg:block absolute top-[74px] h-4 w-4 border-l border-t border-[#DCE6F2]/25 transition-all duration-300 ${
-            zenMode ? "left-6" : "left-[276px] 2xl:left-[296px]"
-          }`}
-        />
-        <div
-          className={`hidden lg:block absolute top-[74px] h-4 w-4 border-r border-t border-[#DCE6F2]/25 transition-all duration-300 ${
-            zenMode ? "right-6" : "right-[276px] 2xl:right-[296px]"
-          }`}
-        />
-        <div
-          className={`hidden lg:block absolute bottom-[52px] h-4 w-4 border-l border-b border-[#DCE6F2]/20 transition-all duration-300 ${
-            zenMode ? "left-6" : "left-[276px] 2xl:left-[296px]"
-          }`}
-        />
-        <div
-          className={`hidden lg:block absolute bottom-[52px] h-4 w-4 border-r border-b border-[#DCE6F2]/20 transition-all duration-300 ${
-            zenMode ? "right-6" : "right-[276px] 2xl:right-[296px]"
-          }`}
-        />
-      </motion.div>
-
-      {/* One-shot horizontal titanium-tungsten calibration sweep on studio ignition */}
-      {!prefersReduced && (
-        <motion.div
-          initial={{ y: "-6vh", opacity: 0 }}
-          animate={{ y: ["-6vh", "104vh"], opacity: [0, 0.72, 0.55, 0] }}
-          transition={{ duration: 1.05, ease: [0.16, 1, 0.3, 1], delay: 0.04 }}
-          className="absolute inset-x-0 top-0 h-[1.5px]"
-          style={{
-            background:
-              "linear-gradient(90deg, transparent 0%, rgba(143,167,199,0.22) 20%, rgba(220,230,242,0.88) 46%, rgba(229,154,60,0.8) 54%, rgba(143,167,199,0.22) 80%, transparent 100%)",
-            boxShadow: "0 0 22px 1px rgba(220, 230, 242, 0.25)",
-          }}
-        />
-      )}
     </div>
   );
 }

@@ -64,11 +64,11 @@ const INITIAL_BRUSH: BrushSettings = {
 
 const INITIAL_WIND: WindSettings = {
   enabled: false,
-  speedKmh: 120,
+  speedKmh: 96,
   angleOfAttackDeg: 3,
   rakeMode: "vertical",
   rakeOffset: 0,
-  smokeDensity: 0.85,
+  smokeDensity: 0.56,
 };
 
 const INITIAL_SLICER: SlicerSettings = {
@@ -204,12 +204,12 @@ export function useHoloForge() {
   const [customModel, setCustomModel] = useState<CustomModelMeta | null>(null);
   const [activeTab, setActiveTab] = useState<ControlTab>("sculpt");
   const [opticalFinish, setOpticalFinishState] =
-    useState<OpticalFinishId>("champagne-glass");
+    useState<OpticalFinishId>("smoked-carbon");
   const [customSurface, setCustomSurfaceState] = useState<StudioCustomSurface>({
     ...DEFAULT_CUSTOM_SURFACE,
   });
   const [studioMood, setStudioMoodState] =
-    useState<StudioMoodId>("sunset-atelier");
+    useState<StudioMoodId>("obsidian-noir");
   const [stageStyle, setStageStyleState] = useState<StageStyleId>("halo-ring");
   const [cameraPreset, setCameraPresetState] = useState<CameraPresetId>("hero");
   const [turntableActive, setTurntableActive] = useState(false);
@@ -1318,6 +1318,8 @@ export function useHoloForge() {
       resetMesh,
       exportStl,
       replayIntro: () => engineRef.current?.playIntroSequence(),
+      setRenderingPaused: (paused: boolean) =>
+        engineRef.current?.setRenderingPaused(paused),
       toggleMute,
       toggleFullscreen,
       togglePip,

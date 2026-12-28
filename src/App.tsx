@@ -1,6 +1,6 @@
-import { useCallback, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useState, type DragEvent } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { AlertTriangle, Eye, Upload } from "lucide-react";
+import { Eye, Hand, MousePointer2, Upload } from "lucide-react";
 import { BiometricPip } from "./components/BiometricPip";
 import { BottomBar } from "./components/BottomBar";
 import { ControlWing } from "./components/ControlWing";
@@ -8,51 +8,87 @@ import { HudOverlays } from "./components/HudOverlays";
 import { TelemetryWing } from "./components/TelemetryWing";
 import { TopBar } from "./components/TopBar";
 import { CinematicIntro } from "./components/ui/CinematicIntro";
-import { LiveCodeEcho } from "./components/ui/LiveCodeEcho";
-import { StudioCursor } from "./components/ui/StudioCursor";
-import {
-  CockpitCalibrationLayer,
-  KineticDecode,
-  STUDIO_EASE,
-  ZEN_SPRING,
-} from "./components/ui/StudioPrimitives";
-import { PRESET_BY_ID } from "./constants";
+import { STUDIO_EASE, ZEN_SPRING } from "./components/ui/StudioPrimitives";
 import { useHoloForge } from "./hooks/useHoloForge";
+import type { ControlTab } from "./types";
 
-export function App() {
+interface HoloStudioProps {
+  showIntro: boolean;
+  onReplayIntro: () => void;
+}
+
+function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
   const { viewportRef, videoRef, pipCanvasRef, state, actions } = useHoloForge();
-  const [showIntro, setShowIntro] = useState(() => {
-    if (typeof window === "undefined") return true;
-    return !new URLSearchParams(window.location.search).has("autostart");
-  });
-  const [introRunId, setIntroRunId] = useState(0);
   const [zenMode, setZenMode] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<ControlTab | null>(null);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [dragHover, setDragHover] = useState(false);
 
-  const handleIntroComplete = useCallback(
-    (skipped = false): void => {
-      setShowIntro(false);
-      if (!skipped) {
-        actions.replayIntro();
+  // Suspend WebGL whenever Replay Intro covers the viewport
+  useEffect(() => {
+    actions.setRenderingPaused(showIntro);
+  }, [actions, showIntro]);
+
+  // Escape closes open drawers instantly (no entrance delay on keyboard action)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        setActiveDrawer(null);
+        setTelemetryOpen(false);
       }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleReplayIntro = useCallback((): void => {
+    setZenMode(false);
+    setActiveDrawer(null);
+    setTelemetryOpen(false);
+    onReplayIntro();
+  }, [onReplayIntro]);
+
+  const handleToggleZen = useCallback((): void => {
+    setZenMode((prev) => {
+      if (!prev) {
+        setActiveDrawer(null);
+        setTelemetryOpen(false);
+      }
+      return !prev;
+    });
+  }, []);
+
+  const handleToggleDrawer = useCallback(
+    (tab: ControlTab): void => {
+      setActiveDrawer((prev) => {
+        if (prev === tab) return null;
+        actions.setActiveTab(tab);
+        if (typeof window !== "undefined" && window.innerWidth < 1024) {
+          setTelemetryOpen(false);
+        }
+        return tab;
+      });
     },
     [actions],
   );
 
-  const handleReplayIntro = useCallback((): void => {
-    setZenMode(false);
-    setIntroRunId((n) => n + 1);
-    setShowIntro(true);
+  const handleToggleTelemetry = useCallback((): void => {
+    setTelemetryOpen((prev) => {
+      const next = !prev;
+      if (next && typeof window !== "undefined" && window.innerWidth < 1024) {
+        setActiveDrawer(null);
+      }
+      return next;
+    });
   }, []);
 
-  const handleToggleZen = useCallback((): void => {
-    setZenMode((prev) => !prev);
-  }, []);
-
-  const handleDragOver = useCallback((event: DragEvent<HTMLElement>): void => {
-    event.preventDefault();
-    if (!dragHover) setDragHover(true);
-  }, [dragHover]);
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLElement>): void => {
+      event.preventDefault();
+      if (!dragHover) setDragHover(true);
+    },
+    [dragHover],
+  );
 
   const handleDragLeave = useCallback((event: DragEvent<HTMLElement>): void => {
     if (event.currentTarget === event.target) {
@@ -74,69 +110,44 @@ export function App() {
 
   const voiceListening =
     state.voiceStatus === "listening" || state.voiceStatus === "starting";
-  const presetMeta = PRESET_BY_ID[state.preset];
-  const specimenCode = state.customModel
-    ? `CUSTOM ${state.customModel.format.toUpperCase()}`
-    : presetMeta.code;
-  const specimenTitle = state.customModel
-    ? state.customModel.name
-    : presetMeta.name;
 
   return (
-    <MotionConfig reducedMotion="user">
       <main
         data-state={showIntro ? "intro" : "studio"}
         data-zen={zenMode ? "true" : "false"}
         data-finish={state.opticalFinish}
         data-mood={state.studioMood}
         data-stage={state.stageStyle}
+        data-theme="dark"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className="relative h-screen w-screen overflow-hidden bg-[#050608] text-[#F1F5F9] select-none"
+        className="relative h-screen w-screen overflow-hidden select-none"
+        style={{
+          backgroundColor: "var(--surface-canvas)",
+          color: "var(--ink-primary)",
+        }}
       >
-        {/* Global Precision Optical Crosshair Cursor */}
-        <StudioCursor
-          activeTool={state.brush.tool}
-          brushRadius={state.brush.radius}
-          interactionMode={state.interactionMode}
-          introActive={showIntro}
-        />
-
-        {/* Sculpted Cool-Graphite Overhead Studio Softbox Atmosphere */}
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 68% 56% at 50% 42%, rgba(200, 216, 236, 0.068) 0%, rgba(14, 18, 26, 0.42) 48%, #050608 100%)",
-          }}
-        />
-        <div className="pointer-events-none absolute inset-0 studio-dot-matrix" />
-        <div className="pointer-events-none absolute inset-0 studio-grain" />
-
-        {/* Full-viewport 3D WebGL Holographic Canvas (warms up silently behind Screen 1) */}
+        {/* Full-viewport 3D WebGL Wind Tunnel */}
         <div
           ref={viewportRef}
           className="absolute inset-0 z-0 cursor-crosshair"
           aria-label="HoloForge 3D Viewport"
         />
 
-        {/* Screen 1: Dedicated Signature Opening Showcase */}
-        <AnimatePresence>
-          {showIntro && (
-            <CinematicIntro
-              key={`intro-${introRunId}`}
-              onComplete={handleIntroComplete}
-            />
-          )}
-        </AnimatePresence>
+        {/* Delicate edge scrim melting viewport cleanly into frame */}
+        <div
+          className="pointer-events-none absolute inset-0 z-[1]"
+          style={{ background: "var(--scrim-vignette)" }}
+          aria-hidden="true"
+        />
 
-        {/* Keep Vision PiP DOM (<video>/<canvas>) mounted from t=0 so HoloEngine boots immediately */}
+        {/* Keep Vision PiP DOM mounted so MediaPipe boots cleanly on demand */}
         <div
           className={
             showIntro
               ? "pointer-events-none opacity-0"
-              : "transition-opacity duration-500 opacity-100"
+              : "transition-opacity duration-300 opacity-100"
           }
           aria-hidden={showIntro}
         >
@@ -156,102 +167,31 @@ export function App() {
           />
         </div>
 
-        {/* Screen 2: HoloForge Studio Cockpit (Revealed cleanly after Screen 1 exits) */}
+        {/* Minimal Open-Air Atelier Chrome */}
         {!showIntro && (
           <>
-            {/* Swiss Specimen Caption when Toast is idle and not in Zen Mode */}
-            <AnimatePresence>
-              {!zenMode &&
-                !state.toast &&
-                !(voiceListening && state.voiceTranscript) && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -12 }}
-                    transition={{ duration: 0.28, ease: STUDIO_EASE }}
-                    className="pointer-events-none fixed top-[72px] inset-x-0 z-10 hidden md:flex flex-col items-center text-center"
-                  >
-                    <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#7A8599]">
-                      <KineticDecode text={specimenCode} /> · Aerodynamic Specimen
-                    </span>
-                    <h1 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-[#F1F5F9]/92">
-                      <KineticDecode text={specimenTitle} />
-                    </h1>
-                    {state.wind.enabled && state.dynamics.flutterWarning && (
-                      <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-[0.08em] text-[#FCA5A5] uppercase">
-                        <AlertTriangle className="h-3 w-3 text-[#E05252]" />
-                        <span>
-                          {state.metrics.stabilityGrade} ·{" "}
-                          {state.dynamics.vibrationG.toFixed(2)} g ·{" "}
-                          {state.dynamics.dragDisplacementMm.toFixed(0)} mm pushback
-                        </span>
-                      </div>
-                    )}
-                  </motion.div>
-                )}
-            </AnimatePresence>
-
-            {/* Live Typed-Code Command Stream beneath Specimen Caption */}
-            <LiveCodeEcho
-              preset={state.preset}
-              brush={state.brush}
-              visualMode={state.visualMode}
-              wind={state.wind}
-              slicer={state.slicer}
-              metrics={state.metrics}
-              isOptimizing={state.isOptimizing}
-              exportSummary={state.exportSummary}
-              suppressed={showIntro || zenMode}
-            />
-
-            {/* Floating Restore Button when Zen Collapse is Active */}
             <AnimatePresence>
               {zenMode && (
                 <motion.button
                   type="button"
-                  initial={{ opacity: 0, y: -12, scale: 0.96 }}
+                  initial={{ opacity: 0, y: -8, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -12, scale: 0.96 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.97 }}
                   transition={ZEN_SPRING}
                   whileTap={{ scale: 0.96 }}
                   onClick={handleToggleZen}
-                  aria-label="Show Studio UI"
-                  className="pointer-events-auto fixed top-3 right-3 z-40 inline-flex items-center gap-2 rounded-xl px-3.5 py-2 font-sans text-[11px] font-semibold text-[#F1F5F9] titanium-blade hover:border-[#E59A3C]/50"
+                  aria-label="Show studio controls"
+                  className="pointer-events-auto fixed top-4 right-5 z-40 inline-flex items-center gap-2 rounded-full pl-3 pr-3.5 py-1.5 font-sans text-[12px] font-medium text-[var(--ink-primary)] atelier-dock"
                 >
-                  <Eye className="h-3.5 w-3.5 text-[#E59A3C]" />
-                  <span className="whitespace-nowrap">Show Studio UI</span>
+                  <Eye className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} />
+                  <span>Show UI</span>
                 </motion.button>
               )}
             </AnimatePresence>
 
-            {/* Subtle Permanent Studio Maker Signature Badge (Bottom-Left) */}
-            <motion.button
-              type="button"
-              initial={{ opacity: 0, x: -16 }}
-              animate={
-                zenMode
-                  ? { opacity: 0, x: -120, pointerEvents: "none" as const }
-                  : { opacity: 1, x: 0, pointerEvents: "auto" as const }
-              }
-              transition={zenMode ? ZEN_SPRING : { duration: 0.45, delay: 0.24, ease: STUDIO_EASE }}
-              onClick={handleReplayIntro}
-              title="HoloForge by-Arnavvv — Click to replay opening showcase"
-              aria-hidden={zenMode}
-              className="fixed bottom-3 left-3 z-20 hidden lg:inline-flex items-baseline rounded-xl px-3 py-1.5 titanium-blade transition hover:border-[#E59A3C]/40"
-            >
-              <span className="font-serif italic text-[16px] leading-none tracking-wide text-[#DCE6F2] transition hover:text-[#E59A3C]">
-                by-Arnavvv
-              </span>
-            </motion.button>
-
-            {/* Calibration brackets & optical boot sweep synced with Screen 2 reveal */}
-            <CockpitCalibrationLayer
-              key={`cal-${introRunId}`}
-              zenMode={zenMode}
-            />
-
             <TopBar
               preset={state.preset}
+              customModel={state.customModel}
               interactionMode={state.interactionMode}
               fps={state.fps}
               rendererStatus={state.rendererStatus}
@@ -262,7 +202,9 @@ export function App() {
               voiceSupported={state.voiceSupported}
               voiceStatus={state.voiceStatus}
               zenMode={zenMode}
+              drawerOpen={activeDrawer !== null}
               onSelectPreset={actions.selectPreset}
+              onImportCadFile={(file) => void actions.importCadFile(file)}
               onSetInteractionMode={(mode) =>
                 void actions.setInteractionMode(mode)
               }
@@ -272,13 +214,14 @@ export function App() {
               onToggleVoice={actions.toggleVoice}
               onToggleMute={actions.toggleMute}
               onToggleFullscreen={() => void actions.toggleFullscreen()}
-              onToggleZen={handleToggleZen}
               onExportStl={actions.exportStl}
               onReplayIntro={handleReplayIntro}
             />
 
+            {/* Single On-Demand Left Drawer (Sculpt / Aero / Studio) */}
             <ControlWing
-              activeTab={state.activeTab}
+              open={activeDrawer !== null}
+              activeTab={activeDrawer ?? state.activeTab}
               brush={state.brush}
               visualMode={state.visualMode}
               wind={state.wind}
@@ -302,7 +245,11 @@ export function App() {
               isOptimizing={state.isOptimizing}
               optimizeProgress={state.optimizeProgress}
               zenMode={zenMode}
-              onSetActiveTab={actions.setActiveTab}
+              onClose={() => setActiveDrawer(null)}
+              onSetActiveTab={(tab) => {
+                actions.setActiveTab(tab);
+                setActiveDrawer(tab);
+              }}
               onSelectTool={actions.setTool}
               onUpdateBrush={actions.updateBrush}
               onToggleSymmetry={actions.toggleSymmetry}
@@ -331,6 +278,7 @@ export function App() {
               onTriggerOptimize={actions.triggerOptimize}
             />
 
+            {/* Bare Open-Air Lower-Left Readout + On-Demand Right Drawer */}
             <TelemetryWing
               preset={state.preset}
               customModel={state.customModel}
@@ -343,14 +291,108 @@ export function App() {
               brushHit={state.brushHit}
               visualMode={state.visualMode}
               windEnabled={state.wind.enabled}
+              aoaDeg={state.wind.angleOfAttackDeg}
+              expanded={telemetryOpen}
+              hiddenByDrawer={activeDrawer !== null}
               zenMode={zenMode}
+              onToggleExpanded={handleToggleTelemetry}
             />
 
+            {/* Always-Visible Side Input Rail: Both Mouse & Hand Tracker */}
+            <AnimatePresence>
+              {!zenMode && !telemetryOpen && (
+                <motion.div
+                  role="group"
+                  aria-label="Input control mode"
+                  initial={{ opacity: 0, x: 10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 10 }}
+                  transition={{ duration: 0.2, ease: STUDIO_EASE }}
+                  className="pointer-events-auto fixed right-5 top-[64px] md:right-7 md:top-1/2 md:-translate-y-1/2 z-20 flex flex-row md:flex-col gap-1 rounded-full md:rounded-2xl p-1 atelier-dock"
+                >
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    aria-pressed={state.interactionMode === "mouse"}
+                    onClick={() => void actions.setInteractionMode("mouse")}
+                    className={`relative flex items-center gap-2 rounded-xl px-2.5 py-2 md:px-3 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                      state.interactionMode === "mouse"
+                        ? "bg-[var(--surface-active)] text-[var(--ink-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    <MousePointer2
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{
+                        color:
+                          state.interactionMode === "mouse"
+                            ? "var(--accent)"
+                            : undefined,
+                      }}
+                    />
+                    <span className="hidden sm:inline">Mouse</span>
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    aria-pressed={state.interactionMode === "hand"}
+                    onClick={() => void actions.setInteractionMode("hand")}
+                    className={`relative flex items-center gap-2 rounded-xl px-2.5 py-2 md:px-3 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                      state.interactionMode === "hand"
+                        ? "bg-[var(--surface-active)] text-[var(--ink-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    <Hand
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{
+                        color:
+                          state.interactionMode === "hand"
+                            ? "var(--accent)"
+                            : undefined,
+                      }}
+                    />
+                    <span className="hidden sm:inline">Hand</span>
+                  </motion.button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Single Centered Floating Studio Dock */}
             <BottomBar
               interactionMode={state.interactionMode}
-              pipVisible={state.pipVisible}
+              activeDrawer={activeDrawer}
+              windEnabled={state.wind.enabled}
+              muted={state.muted}
+              voiceSupported={state.voiceSupported}
+              voiceStatus={state.voiceStatus}
+              cameraPreset={state.cameraPreset}
               zenMode={zenMode}
+              onToggleDrawer={handleToggleDrawer}
+              onToggleWind={actions.toggleWind}
+              onToggleMute={actions.toggleMute}
+              onToggleVoice={actions.toggleVoice}
+              onSetCameraPreset={actions.setCameraPreset}
             />
+
+            {/* Single Discreet Maker Signature (Bottom-Right) */}
+            <motion.button
+              type="button"
+              initial={{ opacity: 0 }}
+              animate={
+                zenMode
+                  ? { opacity: 0, pointerEvents: "none" as const }
+                  : { opacity: 0.72, pointerEvents: "auto" as const }
+              }
+              whileHover={{ opacity: 1 }}
+              transition={{ duration: 0.3, ease: STUDIO_EASE }}
+              onClick={handleReplayIntro}
+              aria-label="by-Arnavvv — replay opening reveal"
+              className="fixed bottom-6 right-7 z-20 hidden sm:inline-flex items-baseline font-serif italic text-[16px] leading-none tracking-wide text-[var(--ink-secondary)] transition-colors duration-150 hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] rounded-sm"
+            >
+              by-Arnavvv
+            </motion.button>
 
             <HudOverlays
               toast={state.toast}
@@ -359,21 +401,23 @@ export function App() {
               voiceListening={voiceListening}
             />
 
-            {/* Optical Drag-and-Drop CAD Import Overlay */}
+            {/* Drag-and-Drop CAD Import Overlay */}
             <AnimatePresence>
               {dragHover && (
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  className="pointer-events-none fixed inset-6 z-50 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-[#E59A3C]/70 bg-[#050608]/78"
+                  transition={{ duration: 0.16, ease: STUDIO_EASE }}
+                  className="pointer-events-none fixed inset-6 z-50 flex flex-col items-center justify-center rounded-3xl atelier-surface"
+                  style={{ border: "1.5px dashed var(--accent)" }}
                 >
-                  <Upload className="h-9 w-9 text-[#E59A3C]" />
-                  <p className="mt-3 font-display text-[17px] font-semibold tracking-tight text-[#F8FAFC]">
-                    Drop .STL or .OBJ to Holograph
+                  <Upload className="h-8 w-8" style={{ color: "var(--accent)" }} />
+                  <p className="mt-3 font-sans text-[16px] font-semibold tracking-tight text-[var(--ink-primary)]">
+                    Drop .STL or .OBJ to inspect
                   </p>
-                  <p className="mt-1 font-mono text-[11px] text-[#9AA6B8]">
-                    Auto-welds vertices · Centers onto projector · Wraps in active optical material
+                  <p className="mt-1 font-sans text-[12px] text-[var(--ink-secondary)]">
+                    Centers automatically onto the wind-tunnel bay
                   </p>
                 </motion.div>
               )}
@@ -381,6 +425,54 @@ export function App() {
           </>
         )}
       </main>
+  );
+}
+
+/**
+ * Zero-WebGL root shell: mounts ONLY the 60fps intro video on initial open so
+ * Three.js shader/PMREM compilation NEVER freezes frame 0. Mounts HoloStudio cleanly
+ * once the intro finishes or the user enters the studio (or immediately on ?autostart=1).
+ */
+export function App() {
+  const [showIntro, setShowIntro] = useState(() => {
+    if (typeof window === "undefined") return true;
+    return !new URLSearchParams(window.location.search).has("autostart");
+  });
+  const [studioMounted, setStudioMounted] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).has("autostart");
+  });
+  const [introRunId, setIntroRunId] = useState(0);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = "dark";
+    root.classList.add("dark");
+  }, []);
+
+  const handleIntroComplete = useCallback((): void => {
+    setShowIntro(false);
+    setStudioMounted(true);
+  }, []);
+
+  const handleReplayIntro = useCallback((): void => {
+    setIntroRunId((n) => n + 1);
+    setShowIntro(true);
+  }, []);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      {studioMounted && (
+        <HoloStudio showIntro={showIntro} onReplayIntro={handleReplayIntro} />
+      )}
+      <AnimatePresence>
+        {showIntro && (
+          <CinematicIntro
+            key={`intro-${introRunId}`}
+            onComplete={handleIntroComplete}
+          />
+        )}
+      </AnimatePresence>
     </MotionConfig>
   );
 }

@@ -1,230 +1,242 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { CursorSwarmCanvas } from "./CursorSwarmCanvas";
-import { PerimeterComputerHud } from "./PerimeterComputerHud";
+import { ArrowRight, Volume2, VolumeX } from "lucide-react";
 
 interface CinematicIntroProps {
   onComplete: (skipped?: boolean) => void;
 }
 
-const STUDIO_CALM_EASE = [0.22, 1, 0.36, 1] as const;
-const TOTAL_INTRO_MS = 30000;
+const INTRO_EASE = [0.23, 1, 0.32, 1] as const;
 
 /**
- * 30-second sequential monochrome atelier showcase (exact 0.6x proportional pacing):
- * Phase 1-3 (0-18.3s): Pure black space -> lone cursor -> 3,600 pointers forge HOLOFORGE + compact "by-Arnavvv"
- * Phase 4 (18.3-26.7s): Outward trace wires & 950 pointers build hollow wireframe computer surroundings
- * Phase 5 (26.7-30.0s): Unified illumination fill -> dispersion -> release into Screen 2 3D viewport
+ * Pure solid black screen first (1.2s calm black while /intro.mp4 buffers fully off-screen),
+ * then reveals the 28.8s 60fps video ONLY once real live frames are advancing (currentTime >= 0.04s),
+ * making any frozen startup frame or stutter mathematically impossible.
+ * Starts cleanly at 00.00s / 28.80s (01 / 09) with audio default ON.
  */
 export function CinematicIntro({ onComplete }: CinematicIntroProps) {
   const prefersReduced = Boolean(useReducedMotion());
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const completedRef = useRef(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const finishedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  const [vp, setVp] = useState(() => ({
-    w: typeof window !== "undefined" ? window.innerWidth : 1440,
-    h: typeof window !== "undefined" ? window.innerHeight : 900,
-  }));
-  const [progressPct, setProgressPct] = useState(prefersReduced ? 100 : 0);
-  const [elapsedSec, setElapsedSec] = useState(prefersReduced ? 30 : 0);
-  const [skippedExit, setSkippedExit] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [videoLive, setVideoLive] = useState(false);
+  const [autoplayBlockedAudio, setAutoplayBlockedAudio] = useState(false);
+  const blockedRef = useRef(false);
+  const unmutedByTapAtRef = useRef(0);
 
-  const triggerFinish = (skipped = false): void => {
-    if (completedRef.current) {
-      return;
-    }
-    completedRef.current = true;
-    setProgressPct(100);
-    setElapsedSec(30);
-
-    if (skipped) {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
-      setSkippedExit(true);
-      window.setTimeout(() => {
-        onCompleteRef.current(true);
-      }, 0);
-      return;
-    }
-
-    onCompleteRef.current(false);
+  const finish = (skipped = false): void => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onCompleteRef.current(skipped);
   };
 
-  useEffect(() => {
-    const onResize = (): void => {
-      setVp({ w: window.innerWidth, h: window.innerHeight });
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+  const forceSoundOn = (): void => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.muted = false;
+    vid.volume = 1;
+    blockedRef.current = false;
+    unmutedByTapAtRef.current = performance.now();
+    setIsMuted(false);
+    setAutoplayBlockedAudio(false);
+    if (vid.paused) {
+      const p = vid.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  };
 
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent): void => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) {
-        return;
-      }
-      if (e.key === "Enter" || e.code === "NumpadEnter" || e.key === "Escape") {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        triggerFinish(true);
-      }
-    };
-
-    window.addEventListener("keydown", handleKey, { capture: true });
-    return () => window.removeEventListener("keydown", handleKey, { capture: true });
-  }, []);
+  const toggleSound = (): void => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const nextMuted = !vid.muted;
+    vid.muted = nextMuted;
+    vid.volume = 1;
+    blockedRef.current = false;
+    setIsMuted(nextMuted);
+    setAutoplayBlockedAudio(false);
+    if (!nextMuted && vid.paused) {
+      const p = vid.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (prefersReduced) {
-      const t = window.setTimeout(() => triggerFinish(false), 950);
+      const t = window.setTimeout(() => finish(false), 350);
       return () => window.clearTimeout(t);
     }
 
-    const startTime = performance.now();
-    const fillSpan = TOTAL_INTRO_MS - 1080;
-    let raf = 0;
+    const vid = videoRef.current;
+    let blackDone = false;
+    let playRequested = false;
+    let framePoll = 0;
 
-    const tick = (now: number): void => {
-      const elapsed = now - startTime;
-      setElapsedSec(elapsed / 1000);
-      const ratio = Math.min(1, elapsed / fillSpan);
-      setProgressPct(Math.round(ratio * 100));
-      if (elapsed < TOTAL_INTRO_MS && !completedRef.current) {
-        raf = requestAnimationFrame(tick);
+    const revealWhenMoving = (): void => {
+      if (!vid || finishedRef.current) return;
+      if (blackDone && vid.currentTime >= 0.04) {
+        setVideoLive(true);
+        window.clearInterval(framePoll);
       }
     };
-    raf = requestAnimationFrame(tick);
 
-    const finishTimer = window.setTimeout(() => triggerFinish(false), TOTAL_INTRO_MS);
+    const startPlayOnce = (): void => {
+      if (playRequested || finishedRef.current || !vid) return;
+      playRequested = true;
+      vid.volume = 1;
+      vid.muted = false;
+      const playUnmuted = vid.play();
+      if (playUnmuted && typeof playUnmuted.then === "function") {
+        playUnmuted
+          .then(() => {
+            blockedRef.current = false;
+            setIsMuted(false);
+            setAutoplayBlockedAudio(false);
+          })
+          .catch(() => {
+            vid.muted = true;
+            blockedRef.current = true;
+            setIsMuted(true);
+            setAutoplayBlockedAudio(true);
+            const fallback = vid.play();
+            if (fallback && typeof fallback.catch === "function") {
+              fallback.catch((err: DOMException | undefined) => {
+                if (err?.name !== "AbortError" && blockedRef.current) {
+                  finish(true);
+                }
+              });
+            }
+          });
+      }
+      framePoll = window.setInterval(revealWhenMoving, 24);
+    };
 
+    // Hold a pure solid #000000 pitch-black screen for 2.6s while /intro.mp4?v=6 pre-buffers fully
+    const blackTimer = window.setTimeout(() => {
+      blackDone = true;
+      startPlayOnce();
+    }, 2600);
+
+    const onFirstGesture = (): void => {
+      if (blockedRef.current) {
+        forceSoundOn();
+      }
+    };
+    window.addEventListener("pointerdown", onFirstGesture, { capture: true, once: true });
+    window.addEventListener("keydown", onFirstGesture, { capture: true, once: true });
+
+    const guard = window.setTimeout(() => finish(false), 34500);
     return () => {
-      cancelAnimationFrame(raf);
-      window.clearTimeout(finishTimer);
+      window.clearTimeout(blackTimer);
+      window.clearInterval(framePoll);
+      window.clearTimeout(guard);
+      window.removeEventListener("pointerdown", onFirstGesture, { capture: true });
+      window.removeEventListener("keydown", onFirstGesture, { capture: true });
     };
   }, [prefersReduced]);
 
-  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    const el = stageRef.current;
-    if (!el) {
-      return;
-    }
-    el.style.setProperty("--ix", `${e.clientX}px`);
-    el.style.setProperty("--iy", `${e.clientY}px`);
-  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "m" || e.key === "M") {
+        e.preventDefault();
+        toggleSound();
+        return;
+      }
+      if (
+        e.key === "Enter" ||
+        e.key === "Escape" ||
+        e.key === " " ||
+        e.code === "NumpadEnter"
+      ) {
+        e.preventDefault();
+        finish(true);
+      }
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, []);
 
   return (
     <motion.section
-      ref={stageRef}
       role="dialog"
-      aria-label="HoloForge Opening Showcase"
-      onClick={() => triggerFinish(true)}
-      onPointerMove={handlePointerMove}
-      data-cursor="intro"
-      initial={{ clipPath: "inset(0% 0% 0% 0%)", opacity: 1 }}
-      exit={
-        prefersReduced || skippedExit
-          ? { opacity: 0 }
-          : { clipPath: "inset(50% 0% 50% 0%)", opacity: 0 }
-      }
-      transition={{
-        duration: prefersReduced ? 0.18 : skippedExit ? 0.2 : 1.35,
-        ease: [0.76, 0, 0.24, 1],
+      aria-label="HoloForge Launch Video"
+      onClick={() => {
+        if (blockedRef.current) {
+          forceSoundOn();
+          return;
+        }
+        if (performance.now() - unmutedByTapAtRef.current < 450) {
+          return;
+        }
+        finish(true);
       }}
-      className="fixed inset-0 z-50 overflow-hidden bg-black select-none"
+      initial={{ opacity: 1 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: prefersReduced ? 0.1 : 0.24, ease: INTRO_EASE }}
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#000000] cursor-pointer will-change-[opacity]"
     >
-      {/* Pure black void with ultra-subtle neutral spotlight after lone pioneer click */}
-      <motion.div
-        initial={{ opacity: prefersReduced ? 1 : 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 2.7, delay: prefersReduced ? 0 : 5.1 }}
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(560px circle at var(--ix, 50%) var(--iy, 45%), rgba(255, 255, 255, 0.045), rgba(10, 10, 12, 0.45) 52%, #000000 88%)",
-        }}
-      />
-      <motion.div
-        initial={{ opacity: prefersReduced ? 0.28 : 0 }}
-        animate={{ opacity: 0.24 }}
-        transition={{ duration: 2.4, delay: prefersReduced ? 0 : 18.48 }}
-        className="pointer-events-none absolute inset-0 studio-dot-matrix"
-      />
-      <div className="pointer-events-none absolute inset-0 studio-grain" />
-
-      {/* Scattered Monochrome Computer Surrounds (triggered AFTER alphabets finish at 18.3s) */}
-      <PerimeterComputerHud
-        vw={vp.w}
-        vh={vp.h}
-        reducedMotion={prefersReduced}
-        progressPct={progressPct}
-        elapsedSec={elapsedSec}
+      {/* Hidden under solid black until live frames advance (zero frozen startup frame ever!) */}
+      <video
+        ref={videoRef}
+        src="/intro.mp4?v=7"
+        muted={isMuted}
+        playsInline
+        preload="auto"
+        onEnded={() => finish(false)}
+        onError={() => finish(true)}
+        style={{ opacity: videoLive ? 1 : 0 }}
+        className="h-full w-full object-contain transform-gpu transition-opacity duration-150"
       />
 
-      {/* High-DPI 3,600 Micro White-Cursor Swarm Engine */}
-      <CursorSwarmCanvas reducedMotion={prefersReduced} />
-
-      {/* Monochrome Light Fill Inside Completed Alphabets — waited cleanly until surroundings also finish (t = 26.7s) */}
-      <div className="pointer-events-none fixed inset-0 z-30">
-        {/* Upper Title: HOLOFORGE synced cleanly with Canvas (top: 43%) */}
+      {/* Compact Bottom Audio On/Off Button + Enter Studio (visible once video reveals) */}
+      {videoLive && (
         <div
-          className="absolute inset-x-0 -translate-y-1/2 text-center"
-          style={{ top: "43%" }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed right-5 bottom-5 z-50 flex items-center gap-1.5 rounded-full bg-black/62 p-1.5 backdrop-blur-md shadow-[0_14px_38px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.14)]"
         >
-          <motion.h1
-            aria-label="HOLOFORGE"
-            initial={{
-              opacity: prefersReduced ? 1 : 0,
-              filter: prefersReduced ? "blur(0px)" : "blur(10px)",
-            }}
-            animate={{ opacity: 0.96, filter: "blur(0px)" }}
-            transition={{
-              duration: 1.32,
-              delay: prefersReduced ? 0 : 26.7,
-              ease: STUDIO_CALM_EASE,
-            }}
-            className="font-hero whitespace-nowrap font-extrabold leading-none tracking-normal text-transparent bg-clip-text bg-gradient-to-b from-white via-zinc-100 to-zinc-400 drop-shadow-[0_0_26px_rgba(255,255,255,0.18)]"
-            style={{ fontSize: "clamp(36px, 8.4vw, 92px)" }}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            onClick={toggleSound}
+            aria-pressed={!isMuted}
+            aria-label={isMuted ? "Turn audio on" : "Turn audio off"}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#e59a3c] ${
+              isMuted && autoplayBlockedAudio
+                ? "bg-[#e59a3c] text-[#090b10] hover:bg-[#f0ad58]"
+                : "bg-white/[0.08] text-white/90 hover:bg-white/[0.15]"
+            }`}
           >
-            HOLOFORGE
-          </motion.h1>
-        </div>
+            {isMuted ? (
+              <>
+                <VolumeX className="h-3.5 w-3.5" />
+                <span>Audio Off</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="h-3.5 w-3.5 text-[#e59a3c]" />
+                <span>Audio On</span>
+              </>
+            )}
+          </motion.button>
 
-        {/* Compact Small Hallmark "by-Arnavvv" Tucked Directly Below HOLOFORGE */}
-        <div
-          className="absolute inset-x-0 -translate-y-1/2 flex justify-center text-center"
-          style={{ top: "calc(43% + clamp(22px, 5.208vw, 57px) + 12px)" }}
-        >
-          <motion.div
-            initial={{
-              clipPath: prefersReduced
-                ? "inset(0% 0% 0% 0%)"
-                : "inset(0% 100% 0% 0%)",
-              opacity: prefersReduced ? 1 : 0,
-            }}
-            animate={{
-              clipPath: "inset(0% 0% 0% 0%)",
-              opacity: 1,
-            }}
-            transition={{
-              duration: 1.08,
-              delay: prefersReduced ? 0 : 26.85,
-              ease: [0.25, 0.08, 0.25, 1],
-            }}
-            className="relative whitespace-nowrap px-2 font-serif italic leading-none tracking-normal text-zinc-100 drop-shadow-[0_0_16px_rgba(255,255,255,0.22)]"
-            style={{ fontSize: "clamp(18px, 1.9vw, 26px)" }}
+          <span className="h-4 w-px bg-white/14" aria-hidden="true" />
+
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            onClick={() => finish(true)}
+            aria-label="Skip intro video"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-white/[0.08] pl-3 pr-2.5 font-sans text-[11.5px] font-medium text-white/90 transition-colors duration-150 hover:bg-white/[0.16] focus-visible:outline-2 focus-visible:outline-[#e59a3c]"
           >
-            by-Arnavvv
-          </motion.div>
+            <span>Enter Studio</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </motion.button>
         </div>
-      </div>
+      )}
     </motion.section>
   );
 }

@@ -170,6 +170,13 @@ export const OPTICAL_FINISHES: readonly OpticalFinishMeta[] = [
 
 export const STUDIO_MOODS: readonly StudioMoodMeta[] = [
   {
+    id: "obsidian-noir",
+    label: "Obsidian Wind Bay",
+    shortLabel: "Obsidian",
+    swatch: "linear-gradient(135deg, #030406 0%, #1d222c 62%, #d8a258 100%)",
+    hint: "Pure obsidian wind-tunnel bay with razor overhead softboxes & tungsten rim",
+  },
+  {
     id: "golden-atelier",
     label: "Golden Atelier",
     shortLabel: "Golden",
@@ -182,13 +189,6 @@ export const STUDIO_MOODS: readonly StudioMoodMeta[] = [
     shortLabel: "Arctic",
     swatch: "linear-gradient(135deg, #0d1a2c 0%, #9fd2ff 100%)",
     hint: "High-key platinum softboxes, glacier reflections & diamond caustics",
-  },
-  {
-    id: "obsidian-noir",
-    label: "Obsidian Noir",
-    shortLabel: "Noir",
-    swatch: "linear-gradient(135deg, #040507 0%, #5c6370 100%)",
-    hint: "Stealth negative-fill lighting with razor-sharp gallery rim blades",
   },
   {
     id: "sunset-atelier",
@@ -261,10 +261,12 @@ export const DEFAULT_CUSTOM_SURFACE: StudioCustomSurface = {
 };
 
 export const CAMERA_PRESETS: readonly CameraPresetMeta[] = [
-  { id: "hero", label: "Hero", hint: "Balanced 3/4 gallery showcase angle" },
-  { id: "mirror-glide", label: "Mirror Glide", hint: "Low grazing angle over mirror floor & caustics" },
-  { id: "macro-ribs", label: "Macro Ribs", hint: "Close-up inspection of optical glass & internal spars" },
-  { id: "aero-plan", label: "Aero Plan", hint: "Elevated aerodynamic planform & streamline view" },
+  { id: "hero", label: "Hero", hint: "Balanced 3/4 wind-tunnel gallery angle" },
+  { id: "leading-edge", label: "Edge", hint: "Low macro sweep across the leading edge & clearcoat reflections" },
+  { id: "vortex", label: "Vortex", hint: "Rear 3/4 angle showcasing helical wingtip vortices" },
+  { id: "mirror-glide", label: "Glide", hint: "Low grazing shot over the mirror floor & wing shadow" },
+  { id: "macro-ribs", label: "Macro", hint: "Close inspection of surface weave & internal spars" },
+  { id: "aero-plan", label: "Planform", hint: "Elevated aerodynamic planform & streamline view" },
 ];
 
 export const HOTKEY_HINTS: ReadonlyArray<{ key: string; label: string }> = [

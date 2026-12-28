@@ -122,11 +122,11 @@ const DEFAULT_BRUSH: BrushSettings = {
 
 const DEFAULT_WIND: WindSettings = {
   enabled: false,
-  speedKmh: 120,
+  speedKmh: 96,
   angleOfAttackDeg: 3,
   rakeMode: "vertical",
   rakeOffset: 0,
-  smokeDensity: 0.85,
+  smokeDensity: 0.56,
 };
 
 const DEFAULT_SLICER: SlicerSettings = {
@@ -143,10 +143,12 @@ const CAMERA_PRESET_VIEWS: Record<
   CameraPresetId,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  hero: { pos: [4.6, 2.7, 5.1], target: [0, 0, 0] },
-  "mirror-glide": { pos: [4.75, 0.56, 3.35], target: [0, -0.34, 0] },
+  hero: { pos: [4.15, 2.02, 4.62], target: [0, -0.06, 0] },
+  "leading-edge": { pos: [2.42, 0.92, 3.05], target: [0.18, -0.04, 0.25] },
+  vortex: { pos: [-3.85, 1.38, 3.45], target: [0.2, -0.05, 0] },
+  "mirror-glide": { pos: [4.55, 0.48, 3.15], target: [0, -0.32, 0] },
   "macro-ribs": { pos: [2.05, 1.38, 2.78], target: [0, 0.04, 0.16] },
-  "aero-plan": { pos: [0.22, 5.95, 0.92], target: [0, 0, 0] },
+  "aero-plan": { pos: [0.22, 5.75, 0.92], target: [0, 0, 0] },
 };
 
 const NOOP = (): void => undefined;
@@ -252,9 +254,9 @@ export class HoloEngine {
   private slicer: SlicerSettings = { ...DEFAULT_SLICER };
   private wakeSlicer: WakeSlicerSettings = { ...DEFAULT_WAKE_SLICER };
   private visualMode: VisualMode = "hologram";
-  private opticalFinish: OpticalFinishId = "champagne-glass";
+  private opticalFinish: OpticalFinishId = "smoked-carbon";
   private customSurface: StudioCustomSurface = { ...DEFAULT_CUSTOM_SURFACE };
-  private studioMood: StudioMoodId = "sunset-atelier";
+  private studioMood: StudioMoodId = "obsidian-noir";
   private stageStyle: StageStyleId = "halo-ring";
   private skeletonVisibilityMult = 1;
   private moodEmitterBaseIntensity = 1.85;
@@ -273,6 +275,7 @@ export class HoloEngine {
   private softwareTimer = 0;
   private previousFrameTime = performance.now();
   private disposed = false;
+  private renderingPaused = false;
   private mouseStudioEnabled = true;
 
   private pointerSculpting = false;
@@ -299,9 +302,9 @@ export class HoloEngine {
   private pendingZoomScale = 1;
   private targetDisplayScale = 1;
   private currentDisplayScale = 1;
-  private introAnim = { active: false, elapsed: 0, duration: 2.8 };
-  private readonly introStartCam = new Vector3(7.1, 4.1, 7.8);
-  private readonly introEndCam = new Vector3(4.6, 2.7, 5.1);
+  private introAnim = { active: false, elapsed: 0, duration: 2.3 };
+  private readonly introStartCam = new Vector3(2.35, 0.88, 3.15);
+  private readonly introEndCam = new Vector3(4.15, 2.02, 4.62);
   private cameraTween = {
     active: false,
     elapsed: 0,
@@ -352,8 +355,8 @@ export class HoloEngine {
     this.scene = new Scene();
     this.scene.fog = new FogExp2(new Color("#060709"), 0.036);
 
-    this.camera = new PerspectiveCamera(43, 1, 0.05, 100);
-    this.camera.position.set(4.6, 2.7, 5.1);
+    this.camera = new PerspectiveCamera(41, 1, 0.05, 100);
+    this.camera.position.set(4.15, 2.02, 4.62);
 
     this.renderer = new WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -536,6 +539,7 @@ export class HoloEngine {
 
     this.projectorStage = new HoloProjectorStage(this.microTextures);
     this.scene.add(this.projectorStage.group);
+    this.applyOpticalAppearance();
     this.setStudioMood(this.studioMood);
     this.setStageStyle(this.stageStyle);
 
@@ -1096,7 +1100,7 @@ export class HoloEngine {
   }
 
   private animate = (timeMs: number): void => {
-    if (this.disposed) {
+    if (this.disposed || this.renderingPaused) {
       return;
     }
 
@@ -1436,6 +1440,30 @@ export class HoloEngine {
   };
 
   /**
+   * Suspends the WebGL render loop while a full-screen video intro covers the viewport
+   * so the browser devotes 100% of GPU/main-thread headroom to stutter-free video playback.
+   */
+  public setRenderingPaused(paused: boolean): void {
+    if (this.disposed || this.renderingPaused === paused) {
+      return;
+    }
+    this.renderingPaused = paused;
+    if (paused) {
+      if (this.animationFrame) {
+        cancelAnimationFrame(this.animationFrame);
+        this.animationFrame = 0;
+      }
+      if (this.softwareTimer) {
+        window.clearTimeout(this.softwareTimer);
+        this.softwareTimer = 0;
+      }
+      return;
+    }
+    this.previousFrameTime = performance.now();
+    this.animationFrame = requestAnimationFrame(this.animate);
+  }
+
+  /**
    * Synchronized visual reveal sweep triggered when the opening curtain clears.
    * Preserves geometry state and yields immediately on manual camera interaction.
    */
@@ -1444,9 +1472,18 @@ export class HoloEngine {
       return;
     }
     this.dissolve = 0;
-    this.wingAnimator.triggerBuild(1.25, this.reducedMotion);
-    this.introAnim = { active: true, elapsed: 0, duration: 2.8 };
+    this.wingAnimator.triggerBuild(1.15, this.reducedMotion);
+    if (this.reducedMotion || this.isSoftwareGl) {
+      this.introAnim.active = false;
+      this.camera.position.copy(this.introEndCam);
+      this.controls.target.set(0, -0.06, 0);
+      this.camera.lookAt(this.controls.target);
+      this.controls.update();
+      return;
+    }
+    this.introAnim = { active: true, elapsed: 0, duration: 2.3 };
     this.camera.position.copy(this.introStartCam);
+    this.controls.target.set(0, -0.06, 0);
     this.camera.lookAt(this.controls.target);
     this.controls.update();
   }
@@ -1565,6 +1602,9 @@ export class HoloEngine {
     u.uDispersionStrength.value = resolved.dispersionStrength;
     u.uGlowStrength.value = resolved.glowStrength;
     this.skeletonVisibilityMult = resolved.skeletonVisibility;
+    const isSolidShell = resolved.coreOpacity >= 0.88;
+    this.surface.hologram.depthWrite = isSolidShell;
+    this.surface.hologram.needsUpdate = true;
   }
 
   public setOpticalFinish(finishId: OpticalFinishId): void {
@@ -1601,6 +1641,11 @@ export class HoloEngine {
       this.scene.fog.color.set(palette.fogColor);
       this.scene.fog.density = palette.fogDensity;
     }
+    if (palette.backgroundHex) {
+      this.scene.background = new Color(palette.backgroundHex);
+    } else {
+      this.scene.background = null;
+    }
     this.renderer.toneMappingExposure = palette.exposure;
 
     this.keyLight.color.set(palette.keyColor);
@@ -1616,6 +1661,15 @@ export class HoloEngine {
     this.surface.uniforms.uMoodKeyTint.value.set(palette.softboxKeyTint);
     this.surface.uniforms.uMoodRimTint.value.set(palette.softboxRimTint);
     this.floorUniforms.uMirrorAccent.value.set(palette.mirrorAccent);
+    this.floorUniforms.uFloorColor.value.set(palette.floorBase ?? "#06070a");
+    if (this.bloomPass) {
+      this.bloomPass.strength = 0.22;
+      this.bloomPass.threshold = 0.84;
+    }
+    if (this.cinemaPass) {
+      this.cinemaPass.uniforms.uVignetteStrength.value = 0.28;
+      this.cinemaPass.uniforms.uChromaticAmount.value = 0.0012;
+    }
     this.projectorStage.setMoodPalette(palette);
   }
 

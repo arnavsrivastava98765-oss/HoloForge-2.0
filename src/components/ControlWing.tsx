@@ -28,6 +28,7 @@ import {
   Video,
   Waves,
   Wind,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -60,14 +61,15 @@ import type {
 } from "../types";
 import { PolarCurveChart } from "./PolarCurveChart";
 import {
+  DRAWER_SPRING,
   SpotlightPanel,
   STUDIO_EASE,
   STUDIO_SPRING,
   StudioSlider,
-  ZEN_SPRING,
 } from "./ui/StudioPrimitives";
 
 interface ControlWingProps {
+  open: boolean;
   activeTab: ControlTab;
   brush: BrushSettings;
   visualMode: VisualMode;
@@ -92,6 +94,7 @@ interface ControlWingProps {
   isOptimizing: boolean;
   optimizeProgress: number;
   zenMode: boolean;
+  onClose: () => void;
   onSetActiveTab: (tab: ControlTab) => void;
   onSelectTool: (tool: SculptTool) => void;
   onUpdateBrush: (patch: Partial<BrushSettings>) => void;
@@ -144,6 +147,7 @@ const GRADE_STYLE: Record<string, string> = {
 };
 
 export function ControlWing({
+  open,
   activeTab,
   brush,
   visualMode,
@@ -168,6 +172,7 @@ export function ControlWing({
   isOptimizing,
   optimizeProgress,
   zenMode,
+  onClose,
   onSetActiveTab,
   onSelectTool,
   onUpdateBrush,
@@ -213,59 +218,78 @@ export function ControlWing({
     : 0;
 
   return (
-    <motion.aside
-      initial={prefersReduced ? false : { x: -28, opacity: 0, scale: 0.985 }}
-      animate={
-        zenMode
-          ? { x: -292, opacity: 0, scale: 0.985, pointerEvents: "none" as const }
-          : { x: 0, opacity: 1, scale: 1, pointerEvents: "auto" as const }
-      }
-      transition={
-        zenMode
-          ? ZEN_SPRING
-          : { duration: 0.52, delay: 0.12, ease: STUDIO_EASE }
-      }
-      className="fixed left-3 top-[68px] z-20 w-[256px] 2xl:w-[274px]"
-      aria-label="HoloForge Studio Controls"
-    >
-      <SpotlightPanel className="max-h-[calc(100vh-124px)] overflow-y-auto stark-scroll rounded-2xl p-3.5 space-y-3.5">
-        {/* Clean 3-Tab Studio Workspace Switcher */}
-        <LayoutGroup id="control-workspace-tabs">
-          <div
-            role="tablist"
-            aria-label="Workspace Tabs"
-            className="grid grid-cols-3 gap-1 rounded-xl p-1 titanium-recess"
-          >
-            {WORKSPACE_TABS.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onSetActiveTab(tab.id)}
-                  className={`relative rounded-[9px] py-1.5 font-sans text-[11px] font-semibold tracking-tight whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[#E59A3C] ${
-                    active
-                      ? "text-[#F8FAFC]"
-                      : "text-[#8A97AA] hover:text-[#DCE6F2]"
-                  }`}
+    <AnimatePresence>
+      {open && !zenMode && (
+        <motion.aside
+          key="control-drawer"
+          role="dialog"
+          initial={
+            prefersReduced
+              ? { opacity: 1 }
+              : { opacity: 0, x: -24, filter: "blur(4px)" }
+          }
+          animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
+          exit={{ opacity: 0, x: -14, filter: "blur(2px)" }}
+          transition={DRAWER_SPRING}
+          className="fixed left-4 top-[72px] bottom-24 z-30 w-[min(296px,calc(100vw-32px))]"
+          aria-label="HoloForge Studio Controls"
+        >
+          <SpotlightPanel className="atelier-drawer-shell flex h-full max-h-full flex-col overflow-hidden rounded-3xl">
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2 shrink-0">
+              <h2 className="font-sans text-[14px] font-semibold tracking-tight text-[var(--ink-primary)]">
+                {activeTab === "sculpt"
+                  ? "Sculpt & CAD"
+                  : activeTab === "aero"
+                    ? "Aero Lab"
+                    : "Studio"}
+              </h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close drawer"
+                className="atelier-icon-btn h-7 w-7"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto stark-scroll px-4 pb-5 pt-1 space-y-3.5">
+              {/* Clean 3-Tab Studio Workspace Switcher */}
+              <LayoutGroup id="control-workspace-tabs">
+                <div
+                  role="tablist"
+                  aria-label="Workspace Tabs"
+                  className="grid grid-cols-3 gap-1 rounded-xl p-1 titanium-recess"
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="workspace-tab-carriage"
-                      transition={STUDIO_SPRING}
-                      className="absolute inset-0 rounded-[9px] titanium-carriage"
-                    >
-                      <span className="absolute inset-x-3 top-0 h-[1.5px] rounded-full bg-[#E59A3C]" />
-                    </motion.span>
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </LayoutGroup>
+                  {WORKSPACE_TABS.map((tab) => {
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => onSetActiveTab(tab.id)}
+                        className={`relative rounded-[9px] py-1.5 font-sans text-[11px] font-semibold tracking-tight whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                          active
+                            ? "text-[var(--ink-primary)]"
+                            : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="workspace-tab-carriage"
+                            transition={STUDIO_SPRING}
+                            className="absolute inset-0 rounded-[9px] titanium-carriage"
+                          />
+                        )}
+                        <span className="relative z-10">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
 
         {/* ================= TAB 1: SCULPT & CAD ================= */}
         {activeTab === "sculpt" && (
@@ -1402,7 +1426,10 @@ export function ControlWing({
             </section>
           </div>
         )}
-      </SpotlightPanel>
-    </motion.aside>
+            </div>
+          </SpotlightPanel>
+        </motion.aside>
+      )}
+    </AnimatePresence>
   );
 }

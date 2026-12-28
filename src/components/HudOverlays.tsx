@@ -1,8 +1,8 @@
-import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, Sparkles } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { CheckCircle2 } from "lucide-react";
 import type { ExportSummary, HudToast } from "../types";
 import { formatBytes } from "../utils/math";
-import { KineticDecode, STUDIO_EASE } from "./ui/StudioPrimitives";
+import { STUDIO_EASE } from "./ui/StudioPrimitives";
 
 interface HudOverlaysProps {
   toast: HudToast | null;
@@ -11,18 +11,11 @@ interface HudOverlaysProps {
   voiceListening: boolean;
 }
 
-const TONE_BORDER: Record<HudToast["tone"], string> = {
-  cyan: "border-[#DCE6F2]/30",
-  emerald: "border-[#3EC98A]/40",
-  amber: "border-[#E59A3C]/45",
-  violet: "border-[#8FA7C7]/40",
-};
-
-const TONE_ICON: Record<HudToast["tone"], string> = {
-  cyan: "text-[#DCE6F2]",
-  emerald: "text-[#3EC98A]",
-  amber: "text-[#E59A3C]",
-  violet: "text-[#8FA7C7]",
+const TONE_DOT: Record<HudToast["tone"], string> = {
+  cyan: "var(--ink-primary)",
+  emerald: "var(--signal-ok)",
+  amber: "var(--signal-warn)",
+  violet: "var(--steel)",
 };
 
 export function HudOverlays({
@@ -31,83 +24,94 @@ export function HudOverlays({
   voiceTranscript,
   voiceListening,
 }: HudOverlaysProps) {
+  const prefersReduced = useReducedMotion();
+
   return (
     <>
-      {/* Top-Center Studio Command Toast */}
+      {/* Subtle Top-Center Notification Pill */}
       <AnimatePresence mode="wait">
         {toast && (
           <motion.div
             key={toast.id}
-            initial={{ opacity: 0, y: -12, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: STUDIO_EASE }}
-            className="pointer-events-none fixed top-[70px] inset-x-0 z-30 flex justify-center px-4"
+            initial={
+              prefersReduced
+                ? { opacity: 1 }
+                : { opacity: 0, y: -8, scale: 0.97, filter: "blur(4px)" }
+            }
+            animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+            exit={{ opacity: 0, y: -4, scale: 0.98, filter: "blur(2px)" }}
+            transition={{ duration: 0.2, ease: STUDIO_EASE }}
+            className="pointer-events-none fixed top-16 inset-x-0 z-40 flex justify-center px-4"
             role="status"
             aria-live="polite"
           >
-            <div
-              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 titanium-blade ${TONE_BORDER[toast.tone]}`}
-            >
-              <Sparkles className={`h-3.5 w-3.5 shrink-0 ${TONE_ICON[toast.tone]}`} />
-              <div className="flex items-center gap-2 text-[11px] leading-tight">
-                <KineticDecode
-                  text={toast.title}
-                  className="font-display font-semibold tracking-tight text-[#F1F5F9]"
-                />
-                <span className="text-[#596478]">·</span>
-                <span className="font-sans text-[#AEB8C7]">{toast.detail}</span>
-              </div>
+            <div className="flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12px] atelier-dock">
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ background: TONE_DOT[toast.tone] }}
+                aria-hidden="true"
+              />
+              <span className="font-medium text-[var(--ink-primary)]">
+                {toast.title}
+              </span>
+              <span className="text-[var(--ink-muted)]">{toast.detail}</span>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Live Voice Transcript Badge */}
+      {/* Voice Transcript */}
       <AnimatePresence>
         {voiceListening && voiceTranscript && !toast && (
           <motion.div
-            initial={{ opacity: 0, y: -8 }}
+            initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.2, ease: STUDIO_EASE }}
-            className="pointer-events-none fixed top-[70px] inset-x-0 z-20 flex justify-center px-4"
+            exit={{ opacity: 0, y: -3 }}
+            transition={{ duration: 0.18, ease: STUDIO_EASE }}
+            className="pointer-events-none fixed top-16 inset-x-0 z-30 flex justify-center px-4"
           >
-            <div className="rounded-xl border border-[#3EC98A]/35 px-4 py-1.5 font-sans text-xs text-[#D5F5E6] titanium-blade">
+            <div className="rounded-full px-4 py-1.5 font-sans text-[12px] text-[var(--ink-primary)] atelier-dock">
               “{voiceTranscript}”
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* STL Export Summary Card */}
+      {/* STL Export Confirmation */}
       <AnimatePresence>
         {exportSummary && (
           <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
-            transition={{ duration: 0.26, ease: STUDIO_EASE }}
-            className="pointer-events-none fixed bottom-14 inset-x-0 z-30 flex justify-center px-4"
+            initial={
+              prefersReduced
+                ? { opacity: 1 }
+                : { opacity: 0, y: 10, scale: 0.97, filter: "blur(4px)" }
+            }
+            animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+            exit={{ opacity: 0, y: 5, scale: 0.98 }}
+            transition={{ duration: 0.22, ease: STUDIO_EASE }}
+            className="pointer-events-none fixed bottom-20 inset-x-0 z-40 flex justify-center px-4"
           >
-            <div className="relative overflow-hidden rounded-2xl border border-[#3EC98A]/35 px-4 py-3 titanium-blade">
-              <div className="flex items-center gap-2 font-display text-xs font-semibold text-[#F1F5F9]">
-                <CheckCircle2 className="h-4 w-4 text-[#3EC98A]" />
-                <span>Hardware Exported · {exportSummary.filename}</span>
+            <div className="rounded-2xl px-4 py-2.5 atelier-surface">
+              <div className="flex items-center gap-2 font-sans text-[12px] font-medium text-[var(--ink-primary)]">
+                <CheckCircle2
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: "var(--signal-ok)" }}
+                />
+                <span>Exported {exportSummary.filename}</span>
               </div>
-              <div className="mt-1 flex items-center gap-2.5 font-mono text-[10px] text-[#AEB8C7] tabular-nums">
+              <div className="mt-1 flex items-center gap-2.5 font-mono text-[10.5px] text-[var(--ink-secondary)] tabular-nums">
                 <span>{exportSummary.triangleCount.toLocaleString()} tris</span>
-                <span className="text-[#596478]">·</span>
+                <span className="opacity-35">·</span>
                 <span>{formatBytes(exportSummary.byteLength)}</span>
-                <span className="text-[#596478]">·</span>
+                <span className="opacity-35">·</span>
                 <span>
                   {Math.round(exportSummary.boundsMm.width)}×
                   {Math.round(exportSummary.boundsMm.height)}×
                   {Math.round(exportSummary.boundsMm.depth)} mm
                 </span>
-                <span className="text-[#596478]">·</span>
-                <span className="text-[#DCE6F2]">
-                  {exportSummary.massGrams.toFixed(1)} g PLA
+                <span className="opacity-35">·</span>
+                <span className="text-[var(--ink-primary)]">
+                  {exportSummary.massGrams.toFixed(1)} g
                 </span>
               </div>
             </div>
