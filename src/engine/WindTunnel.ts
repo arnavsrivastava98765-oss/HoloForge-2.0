@@ -1,16 +1,19 @@
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
   CylinderGeometry,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
+  PlaneGeometry,
   Points,
-  type ShaderMaterial,
+  ShaderMaterial,
   Vector3,
 } from "three";
 import { PARTICLE_COUNT } from "../constants";
-import type { SmokeRakeMode } from "../types";
+import type { FlowVizMode, SmokeRakeMode } from "../types";
 import { clamp, clamp01, damp, mulberry32 } from "../utils/math";
 import {
   createParticleMaterial,
@@ -175,6 +178,10 @@ export class WindTunnel {
   private readonly emitterBarGeometry: CylinderGeometry;
   private readonly emitterBarMesh: Mesh<CylinderGeometry, MeshBasicMaterial>;
 
+  private readonly lightShaftGroup = new Group();
+  private readonly lightShaftGeo: PlaneGeometry;
+  private readonly lightShaftMats: ShaderMaterial[] = [];
+
   private readonly geometry: BufferGeometry;
   private readonly material: ShaderMaterial;
   private readonly uniforms: ReturnType<
@@ -206,6 +213,7 @@ export class WindTunnel {
   private readonly ribbonTan = new Vector3();
 
   private opacity = 0;
+  private flowMode: FlowVizMode = "vapor";
 
   public constructor(pixelRatio: number, count: number = PARTICLE_COUNT) {
     this.count = count;
@@ -247,6 +255,56 @@ export class WindTunnel {
     this.emitterGroup.add(this.emitterBarMesh);
     this.emitterGroup.visible = false;
     this.group.add(this.emitterGroup);
+
+    // Layer 3b: Soft feathered overhead wind-tunnel light shafts (zero hard plane edges)
+    this.lightShaftGeo = new PlaneGeometry(6.8, 5.8);
+    this.lightShaftGroup.name = "tunnel-overhead-light-shafts";
+    const shaftZs = [-1.45, 0.0, 1.45];
+    for (let i = 0; i < shaftZs.length; i += 1) {
+      const mat = new ShaderMaterial({
+        uniforms: {
+          uOpacity: { value: 0 },
+          uTint: {
+            value:
+              i === 1
+                ? new Vector3(0.86, 0.90, 0.96)
+                : new Vector3(0.68, 0.75, 0.84),
+          },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          uniform vec3 uTint;
+          varying vec2 vUv;
+          void main() {
+            float xFade = smoothstep(0.0, 0.42, vUv.x) * (1.0 - smoothstep(0.58, 1.0, vUv.x));
+            float yFade = smoothstep(0.0, 0.34, vUv.y) * (1.0 - smoothstep(0.72, 1.0, vUv.y));
+            float beam = pow(xFade, 1.65) * yFade;
+            float alpha = beam * uOpacity;
+            if (alpha < 0.001) discard;
+            gl_FragColor = vec4(uTint, alpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+      });
+      const shaft = new Mesh(this.lightShaftGeo, mat);
+      shaft.position.set(0.0, 1.55, shaftZs[i]);
+      shaft.rotation.x = 0.08 * (i - 1);
+      shaft.renderOrder = 2;
+      this.lightShaftMats.push(mat);
+      this.lightShaftGroup.add(shaft);
+    }
+    this.lightShaftGroup.visible = false;
+    this.group.add(this.lightShaftGroup);
 
     // Layer 4: Swirling Turbulent Wake & Vortex Particles
     this.positions = new Float32Array(count * 3);
@@ -341,6 +399,13 @@ export class WindTunnel {
     this.uniforms.uPixelRatio.value = pixelRatio;
   }
 
+  public setFlowVizMode(mode: FlowVizMode): void {
+    this.flowMode = mode;
+    const numeric = mode === "speed" ? 1 : mode === "vortex" ? 2 : 0;
+    this.smokeRibbons.uniforms.uFlowMode.value = numeric;
+    this.vortexRibbons.uniforms.uFlowMode.value = numeric === 0 ? 0 : numeric;
+  }
+
   public update(input: WindUpdate): void {
     const deltaSeconds = Math.min(0.05, Math.max(0, input.deltaSeconds));
     const targetOpacity = input.enabled ? 1 : 0;
@@ -355,7 +420,11 @@ export class WindTunnel {
     this.uniforms.uOpacity.value = this.opacity * (0.14 + density * 0.22);
     this.smokeRibbons.uniforms.uOpacity.value = this.opacity * 0.92;
     this.smokeRibbons.uniforms.uDensity.value = density;
-    this.vortexRibbons.uniforms.uOpacity.value = this.opacity * (0.20 + input.wakeIntensity * 0.34);
+    this.vortexRibbons.uniforms.uOpacity.value =
+      this.opacity *
+      (this.flowMode === "vortex"
+        ? 0.44 + input.wakeIntensity * 0.56
+        : 0.20 + input.wakeIntensity * 0.34);
     this.vortexRibbons.uniforms.uDensity.value = density;
 
     const visible = input.enabled || this.opacity > 0.008;
@@ -363,9 +432,17 @@ export class WindTunnel {
     this.smokeRibbons.mesh.visible = visible;
     this.vortexRibbons.mesh.visible = visible;
     this.emitterGroup.visible = visible;
+    this.lightShaftGroup.visible = visible;
 
     if (!visible) {
       return;
+    }
+
+    const shaftStrength =
+      this.opacity * (0.022 + clamp01((input.speedKmh - 20) / 280) * 0.036);
+    for (let i = 0; i < this.lightShaftMats.length; i += 1) {
+      this.lightShaftMats[i].uniforms.uOpacity.value =
+        i === 1 ? shaftStrength * 1.1 : shaftStrength * 0.65;
     }
 
     const wind = this.baseFlow.copy(input.windDirection);
@@ -983,6 +1060,10 @@ export class WindTunnel {
     this.vortexRibbons.material.dispose();
     this.emitterBarGeometry.dispose();
     this.emitterBarMaterial.dispose();
+    this.lightShaftGeo.dispose();
+    for (const mat of this.lightShaftMats) {
+      mat.dispose();
+    }
     this.geometry.dispose();
     this.material.dispose();
   }

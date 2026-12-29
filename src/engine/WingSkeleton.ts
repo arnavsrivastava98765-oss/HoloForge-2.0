@@ -343,8 +343,14 @@ export class WingSkeleton {
       this.buildStealthUavSkeleton();
     } else if (preset === "wrist-splint") {
       this.buildWristSplintSkeleton();
-    } else {
+    } else if (preset === "swan-neck-wing") {
+      this.buildF1FrontWingSkeleton();
+    } else if (preset === "ogival-delta") {
+      this.buildStealthUavSkeleton();
+    } else if (preset === "ducted-fan") {
       this.buildClaySphereSkeleton();
+    } else {
+      this.buildSpeedformSkeleton();
     }
   }
 
@@ -878,6 +884,34 @@ export class WingSkeleton {
     }
 
     this.attachStaticParts(ribGeos, sparGeos, nodePoints, 0.016);
+  }
+
+  private buildSpeedformSkeleton(): void {
+    const ribGeos: BufferGeometry[] = [];
+    const sparGeos: BufferGeometry[] = [];
+    const nodePoints: Vector3[] = [];
+    const stations = [-0.95, -0.55, -0.1, 0.35, 0.8];
+    for (const sx of stations) {
+      const w = 0.56 - Math.abs(sx) * 0.24;
+      const h = 0.22 + (sx < 0.2 ? 0.14 * Math.exp(-sx * sx * 3.5) : 0.04);
+      const pts: Vector3[] = [];
+      for (let i = 0; i <= 24; i += 1) {
+        const a = (i / 24) * TAU;
+        pts.push(new Vector3(sx, Math.sin(a) * h * 0.6 + 0.05, Math.cos(a) * w * 0.82));
+      }
+      ribGeos.push(buildTubeFromPoints(pts, 0.0085, true, 24, 6));
+      nodePoints.push(new Vector3(sx, 0.18, 0));
+    }
+    sparGeos.push(
+      buildTubeFromPoints(
+        [new Vector3(-1.02, 0.02, 0), new Vector3(0.0, 0.22, 0), new Vector3(0.95, 0.06, 0)],
+        0.011,
+        false,
+        24,
+        6,
+      ),
+    );
+    this.attachStaticParts(ribGeos, sparGeos, nodePoints, 0.018);
   }
 
   private buildClaySphereSkeleton(): void {

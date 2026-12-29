@@ -57,8 +57,8 @@ test("higher airspeed and lift produce greater upward wingtip flex, while sculpt
     reducedMotion: true,
   });
 
-  const sphereFlex = computeTargetFlexAmount({
-    preset: "clay-sphere",
+  const coupeFlex = computeTargetFlexAmount({
+    preset: "speedform-coupe",
     windEnabled: true,
     speedKmh: 260,
     angleOfAttackDeg: 10,
@@ -70,7 +70,7 @@ test("higher airspeed and lift produce greater upward wingtip flex, while sculpt
 
   assert.ok(highSpeedFlex > standbyFlex * 4, "Wind load should strongly lift wingtips");
   assert.equal(sculptFlex, 0, "Sculpting must auto-steady wingtip flex to 0");
-  assert.equal(sphereFlex, 0, "Non-wing presets must remain rigid");
+  assert.equal(coupeFlex, 0, "Non-wing presets must remain rigid");
 });
 
 test("control-surface flaps respond to AoA within safe angular limits and neutralize during sculpting", () => {

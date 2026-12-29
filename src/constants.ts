@@ -57,14 +57,44 @@ export const PRESETS: readonly PresetMeta[] = [
     hotkey: "4",
   },
   {
-    id: "clay-sphere",
-    name: "Holographic Clay Sphere",
-    shortName: "Clay Sphere",
-    code: "CORE-00",
-    description: "High-res welded sculpting primitive",
-    realWidthMm: 140,
-    symmetryAxis: "x",
+    id: "swan-neck-wing",
+    name: "GT3 Swan-Neck Wing",
+    shortName: "Swan-Neck",
+    code: "RS-05 GT",
+    description: "Top-mounted gooseneck rear wing with DRS flap",
+    realWidthMm: 270,
+    symmetryAxis: "z",
     hotkey: "5",
+  },
+  {
+    id: "ogival-delta",
+    name: "Ogival Delta Wing",
+    shortName: "Delta Wing",
+    code: "M2-06 SST",
+    description: "Concorde-inspired S-curve supersonic vortex delta",
+    realWidthMm: 290,
+    symmetryAxis: "z",
+    hotkey: "6",
+  },
+  {
+    id: "speedform-coupe",
+    name: "Aero Speedform Coupe",
+    shortName: "Speedform",
+    code: "GT-07 CLY",
+    description: "Sculpted hypercar wind-tunnel teardrop buck",
+    realWidthMm: 300,
+    symmetryAxis: "z",
+    hotkey: "7",
+  },
+  {
+    id: "ducted-fan",
+    name: "VTOL Ducted Fan",
+    shortName: "Ducted Fan",
+    code: "EV-08 EDF",
+    description: "Annular NACA bell-mouth intake shroud ring",
+    realWidthMm: 200,
+    symmetryAxis: "z",
+    hotkey: "8",
   },
 ];
 
@@ -73,8 +103,55 @@ export const PRESET_BY_ID: Record<PresetId, PresetMeta> = {
   "f1-front-wing": PRESETS[1],
   "stealth-uav": PRESETS[2],
   "wrist-splint": PRESETS[3],
-  "clay-sphere": PRESETS[4],
+  "swan-neck-wing": PRESETS[4],
+  "ogival-delta": PRESETS[5],
+  "speedform-coupe": PRESETS[6],
+  "ducted-fan": PRESETS[7],
 };
+
+export interface TestMediumMeta {
+  id: import("./types").TestMediumId;
+  label: string;
+  shortLabel: string;
+  densityKgM3: number;
+  kinematicViscosity: number;
+  speedOfSoundMs: number;
+}
+
+export const TEST_MEDIUMS: readonly TestMediumMeta[] = [
+  {
+    id: "sea-level",
+    label: "Sea Level Air (15°C)",
+    shortLabel: "Air 15°C",
+    densityKgM3: 1.225,
+    kinematicViscosity: 1.48e-5,
+    speedOfSoundMs: 340.3,
+  },
+  {
+    id: "high-altitude",
+    label: "High Altitude (3000m)",
+    shortLabel: "Alt 3km",
+    densityKgM3: 0.909,
+    kinematicViscosity: 1.86e-5,
+    speedOfSoundMs: 328.6,
+  },
+  {
+    id: "cold-track",
+    label: "Cold Track (5°C)",
+    shortLabel: "Cold 5°C",
+    densityKgM3: 1.269,
+    kinematicViscosity: 1.38e-5,
+    speedOfSoundMs: 334.4,
+  },
+  {
+    id: "water-hydrofoil",
+    label: "Water (Hydrofoil)",
+    shortLabel: "Water",
+    densityKgM3: 998.2,
+    kinematicViscosity: 1.0e-6,
+    speedOfSoundMs: 1481.0,
+  },
+];
 
 export const SCULPT_TOOLS: readonly SculptToolMeta[] = [
   { id: "pull", label: "Pull", hint: "Extrude along surface normal" },

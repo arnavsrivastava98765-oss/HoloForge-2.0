@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import { CAMERA_PRESETS, HOTKEY_HINTS } from "../constants";
 import type { CameraPresetId, ControlTab, InteractionMode } from "../types";
-import type { VoiceStatus } from "../vision/VoiceCommander";
+import { VOICE_EXAMPLES } from "../utils/voiceIntent";
+import type { VoiceLang, VoiceStatus } from "../vision/VoiceCommander";
 import {
   STUDIO_EASE,
   STUDIO_SPRING,
@@ -30,12 +31,14 @@ interface BottomBarProps {
   muted: boolean;
   voiceSupported: boolean;
   voiceStatus: VoiceStatus;
+  voiceLang: VoiceLang;
   cameraPreset: CameraPresetId;
   zenMode: boolean;
   onToggleDrawer: (tab: ControlTab) => void;
   onToggleWind: () => void;
   onToggleMute: () => void;
   onToggleVoice: () => void;
+  onSetVoiceLang: (lang: VoiceLang) => void;
   onSetCameraPreset: (preset: CameraPresetId) => void;
 }
 
@@ -56,12 +59,14 @@ export function BottomBar({
   muted,
   voiceSupported,
   voiceStatus,
+  voiceLang,
   cameraPreset,
   zenMode,
   onToggleDrawer,
   onToggleWind,
   onToggleMute,
   onToggleVoice,
+  onSetVoiceLang,
   onSetCameraPreset,
 }: BottomBarProps) {
   const voiceListening =
@@ -69,11 +74,13 @@ export function BottomBar({
   const prefersReduced = useReducedMotion();
   const [camOpen, setCamOpen] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
+  const [voiceGuideOpen, setVoiceGuideOpen] = useState(false);
   const camRef = useRef<HTMLDivElement | null>(null);
   const keysRef = useRef<HTMLDivElement | null>(null);
+  const voiceRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!camOpen && !keysOpen) return;
+    if (!camOpen && !keysOpen && !voiceGuideOpen) return;
     const onDown = (e: PointerEvent): void => {
       if (camOpen && camRef.current && !camRef.current.contains(e.target as Node)) {
         setCamOpen(false);
@@ -81,11 +88,15 @@ export function BottomBar({
       if (keysOpen && keysRef.current && !keysRef.current.contains(e.target as Node)) {
         setKeysOpen(false);
       }
+      if (voiceGuideOpen && voiceRef.current && !voiceRef.current.contains(e.target as Node)) {
+        setVoiceGuideOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {
         setCamOpen(false);
         setKeysOpen(false);
+        setVoiceGuideOpen(false);
       }
     };
     window.addEventListener("pointerdown", onDown);
@@ -94,11 +105,14 @@ export function BottomBar({
       window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [camOpen, keysOpen]);
+  }, [camOpen, keysOpen, voiceGuideOpen]);
 
   return (
     <TooltipGroup>
-      <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4 md:bottom-6">
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4 md:bottom-6"
+        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+      >
         <motion.nav
           aria-label="Studio Dock"
           initial={
@@ -116,7 +130,7 @@ export function BottomBar({
               ? ZEN_SPRING
               : { duration: 0.36, delay: 0.08, ease: STUDIO_EASE }
           }
-          className="pointer-events-auto flex items-center gap-1 rounded-full p-1.5 atelier-dock"
+          className="pointer-events-auto flex max-w-[calc(100vw-20px)] items-center gap-0.5 sm:gap-1 rounded-full p-1 sm:p-1.5 atelier-dock"
         >
           <LayoutGroup id="atelier-dock-tabs">
             {DOCK_TABS.map(({ id, label, Icon }) => {
@@ -128,7 +142,7 @@ export function BottomBar({
                   whileTap={{ scale: 0.97 }}
                   onClick={() => onToggleDrawer(id)}
                   aria-pressed={active}
-                  className={`relative inline-flex h-8 items-center gap-1.5 rounded-full pl-3 pr-3.5 font-sans text-[12px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                  className={`relative inline-flex h-8 items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:pl-3 sm:pr-3.5 font-sans text-[11.5px] sm:text-[12px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
                     active
                       ? "text-[var(--ink-primary)]"
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -148,7 +162,7 @@ export function BottomBar({
             })}
           </LayoutGroup>
 
-          <span className="mx-1 h-4 w-px bg-[var(--divider)]" aria-hidden="true" />
+          <span className="mx-0.5 sm:mx-1 h-4 w-px bg-[var(--divider)]" aria-hidden="true" />
 
           {/* Wind Toggle */}
           <Tooltip side="top" label={windEnabled ? "Pause wind (W)" : "Start wind (W)"}>
@@ -158,7 +172,7 @@ export function BottomBar({
               onClick={onToggleWind}
               aria-pressed={windEnabled}
               aria-label="Toggle wind tunnel smoke"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full pl-3 pr-3.5 font-sans text-[12px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2 sm:pl-3 sm:pr-3.5 font-sans text-[12px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
                 windEnabled
                   ? "bg-[var(--accent-soft)] text-[var(--ink-primary)]"
                   : "text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
@@ -172,7 +186,7 @@ export function BottomBar({
             </motion.button>
           </Tooltip>
 
-          <span className="mx-0.5 h-4 w-px bg-[var(--divider)]" aria-hidden="true" />
+          <span className="hidden sm:block mx-0.5 h-4 w-px bg-[var(--divider)]" aria-hidden="true" />
 
           {/* Compact Bottom Voice & Audio Section */}
           <div
@@ -187,7 +201,7 @@ export function BottomBar({
                 onClick={onToggleMute}
                 aria-pressed={!muted}
                 aria-label={muted ? "Turn studio audio on" : "Mute studio audio"}
-                className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                className={`inline-flex h-8 items-center gap-1 rounded-full px-2 sm:px-2.5 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
                   !muted
                     ? "text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]"
                     : "text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
@@ -203,31 +217,96 @@ export function BottomBar({
             </Tooltip>
 
             {voiceSupported && (
-              <Tooltip side="top" label={voiceListening ? "Stop voice commands" : "Voice commands"}>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.96 }}
-                  onClick={onToggleVoice}
-                  aria-pressed={voiceListening}
-                  aria-label={voiceListening ? "Stop voice commands" : "Start voice commands"}
-                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
-                    voiceListening
-                      ? "bg-[var(--surface-active)] text-[var(--signal-ok)]"
-                      : "text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  {voiceListening ? (
-                    <Mic className="h-3.5 w-3.5" />
-                  ) : (
-                    <MicOff className="h-3.5 w-3.5" />
+              <div ref={voiceRef} className="relative">
+                <Tooltip side="top" label={voiceListening ? "Stop voice (100+ commands)" : "Voice Co-Pilot (100+ commands)"}>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => {
+                      onToggleVoice();
+                      if (!voiceListening) setVoiceGuideOpen(true);
+                      else setVoiceGuideOpen(false);
+                    }}
+                    aria-pressed={voiceListening}
+                    aria-label={voiceListening ? "Stop voice commands" : "Start voice commands"}
+                    className={`inline-flex h-8 items-center gap-1 rounded-full px-2 sm:px-2.5 font-sans text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                      voiceListening
+                        ? "bg-[var(--surface-active)] text-[var(--signal-ok)]"
+                        : "text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    {voiceListening ? (
+                      <Mic className="h-3.5 w-3.5" />
+                    ) : (
+                      <MicOff className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden lg:inline">Voice</span>
+                  </motion.button>
+                </Tooltip>
+
+                <AnimatePresence>
+                  {voiceGuideOpen && (
+                    <motion.div
+                      initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 3, scale: 0.97 }}
+                      transition={STUDIO_SPRING}
+                      className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 w-[min(320px,calc(100vw-24px))] rounded-2xl p-3.5 atelier-surface space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-sans text-[12px] font-semibold text-[var(--ink-primary)]">
+                          Voice Co-Pilot
+                        </span>
+                        <div className="flex items-center gap-0.5 rounded-full bg-[var(--surface-recess)] p-0.5">
+                          {(
+                            [
+                              { id: "en-US", label: "US" },
+                              { id: "en-IN", label: "IN" },
+                              { id: "en-GB", label: "UK" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onSetVoiceLang(opt.id)}
+                              className={`rounded-full px-1.5 py-0.5 font-mono text-[9.5px] transition ${
+                                voiceLang === opt.id
+                                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {VOICE_EXAMPLES.map((g) => (
+                          <div key={g.group}>
+                            <div className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+                              {g.group}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {g.phrases.map((p) => (
+                                <span
+                                  key={p}
+                                  className="rounded-md bg-[var(--surface-recess)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--ink-secondary)]"
+                                >
+                                  “{p}”
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </motion.div>
                   )}
-                  <span className="hidden lg:inline">Voice</span>
-                </motion.button>
-              </Tooltip>
+                </AnimatePresence>
+              </div>
             )}
           </div>
 
-          <span className="mx-0.5 h-4 w-px bg-[var(--divider)]" aria-hidden="true" />
+          <span className="hidden sm:block mx-0.5 h-4 w-px bg-[var(--divider)]" aria-hidden="true" />
 
           {/* Camera Angles Popover */}
           <div ref={camRef} className="relative">

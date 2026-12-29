@@ -39,6 +39,7 @@ interface TelemetryWingProps {
   expanded: boolean;
   hiddenByDrawer?: boolean;
   zenMode: boolean;
+  diagnostics?: { drawCalls: number; dpr: number; reynolds: number; mach: number };
   onToggleExpanded: () => void;
 }
 
@@ -73,6 +74,7 @@ export function TelemetryWing({
   expanded,
   hiddenByDrawer = false,
   zenMode,
+  diagnostics,
   onToggleExpanded,
 }: TelemetryWingProps) {
   const prefersReduced = useReducedMotion();
@@ -151,7 +153,7 @@ export function TelemetryWing({
             animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, x: 14, filter: "blur(2px)" }}
             transition={DRAWER_SPRING}
-            className="atelier-drawer-shell fixed right-4 top-[72px] bottom-24 z-30 w-[min(288px,calc(100vw-32px))] overflow-y-auto stark-scroll rounded-3xl p-5 atelier-surface space-y-5"
+            className="atelier-drawer-shell fixed right-4 top-[68px] bottom-[84px] z-30 w-[min(292px,calc(100vw-32px))] overflow-y-auto stark-scroll rounded-3xl p-4 atelier-surface space-y-3"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -173,7 +175,7 @@ export function TelemetryWing({
             </div>
 
             {/* KPI Pair */}
-            <div className="grid grid-cols-2 gap-4 border-t border-[var(--divider)] pt-4">
+            <div className="grid grid-cols-2 gap-3 border-t border-[var(--divider)] pt-3">
               <div>
                 <div className="font-sans text-[11px] text-[var(--ink-muted)]">
                   Drag coeff
@@ -231,7 +233,7 @@ export function TelemetryWing({
             )}
 
             {/* Flow & Stability */}
-            <div className="space-y-2.5 border-t border-[var(--divider)] pt-4">
+            <div className="space-y-1.5 border-t border-[var(--divider)] pt-3">
               <div className="flex items-center justify-between text-[12px]">
                 <span className="text-[var(--ink-muted)]">Flow regime</span>
                 <span
@@ -244,11 +246,33 @@ export function TelemetryWing({
               <div className="flex items-center justify-between text-[12px]">
                 <span className="text-[var(--ink-muted)]">Stability</span>
                 <span
-                  className="font-medium"
+                  className="font-medium font-mono tabular-nums"
                   style={{ color: STABILITY_TONE[metrics.stabilityGrade] }}
                 >
-                  {metrics.stabilityGrade}
+                  {Math.round(metrics.stabilityScore)}/100 · {metrics.stabilityGrade}
                 </span>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="text-[var(--ink-muted)]">Turbulence</span>
+                  <span className="font-mono text-[var(--ink-primary)] tabular-nums">
+                    {Math.round(metrics.turbulenceIndex)}%
+                  </span>
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.max(0, Math.round(metrics.turbulenceIndex)))}%`,
+                      background:
+                        metrics.turbulenceIndex > 65
+                          ? "var(--signal-bad)"
+                          : metrics.turbulenceIndex > 35
+                            ? "var(--signal-warn)"
+                            : "var(--signal-ok)",
+                    }}
+                  />
+                </div>
               </div>
               <div className="flex items-center justify-between text-[12px]">
                 <span className="text-[var(--ink-muted)]">Drag force</span>
@@ -289,11 +313,17 @@ export function TelemetryWing({
             )}
 
             {/* Physical & Print Spec */}
-            <div className="space-y-2 border-t border-[var(--divider)] pt-4 text-[12px]">
+            <div className="space-y-1.5 border-t border-[var(--divider)] pt-3 text-[12px]">
               <div className="flex items-center justify-between">
                 <span className="text-[var(--ink-muted)]">Frontal area</span>
                 <span className="font-mono text-[var(--ink-primary)] tabular-nums">
                   {metrics.frontalAreaCm2.toFixed(1)} cm²
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--ink-muted)]">Volume</span>
+                <span className="font-mono text-[var(--ink-primary)] tabular-nums">
+                  {metrics.volumeCm3.toFixed(1)} cm³
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -322,6 +352,12 @@ export function TelemetryWing({
                   {formatCompact(metrics.triangleCount)} tris · {visualMode}
                 </span>
               </div>
+              {diagnostics && (
+                <div className="flex items-center justify-between border-t border-[var(--divider)] pt-2 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+                  <span>Re {(diagnostics.reynolds / 1000).toFixed(0)}k · M {diagnostics.mach.toFixed(2)}</span>
+                  <span>{diagnostics.drawCalls} dc · {diagnostics.dpr.toFixed(1)}×</span>
+                </div>
+              )}
             </div>
 
             {brushHit && (

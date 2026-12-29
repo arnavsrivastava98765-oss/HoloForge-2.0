@@ -84,15 +84,19 @@ export function computeTargetFlexAmount(params: {
     return 0;
   }
 
-  // Non-wing presets stay rigid so spherical/cylindrical sculpting never distorts.
+  // Non-wing presets stay rigid so curved/annular sculpting never distorts.
   const stiffnessFactor =
     preset === "drone-wing"
       ? 1.0
-      : preset === "f1-front-wing"
-        ? 0.68
-        : preset === "stealth-uav"
-          ? 0.52
-          : 0;
+      : preset === "swan-neck-wing"
+        ? 0.72
+        : preset === "f1-front-wing"
+          ? 0.68
+          : preset === "stealth-uav"
+            ? 0.52
+            : preset === "ogival-delta"
+              ? 0.42
+              : 0;
 
   if (stiffnessFactor <= 0) {
     return 0;

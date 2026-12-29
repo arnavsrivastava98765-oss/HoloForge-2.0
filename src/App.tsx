@@ -3,6 +3,8 @@ import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { Eye, Hand, MousePointer2, Upload } from "lucide-react";
 import { BiometricPip } from "./components/BiometricPip";
 import { BottomBar } from "./components/BottomBar";
+import { CommandPalette } from "./components/CommandPalette";
+import { CompareSlider } from "./components/CompareSlider";
 import { ControlWing } from "./components/ControlWing";
 import { HudOverlays } from "./components/HudOverlays";
 import { TelemetryWing } from "./components/TelemetryWing";
@@ -22,6 +24,8 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
   const [zenMode, setZenMode] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<ControlTab | null>(null);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [hintVisible, setHintVisible] = useState(true);
   const [dragHover, setDragHover] = useState(false);
 
   // Suspend WebGL whenever Replay Intro covers the viewport
@@ -29,10 +33,16 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
     actions.setRenderingPaused(showIntro);
   }, [actions, showIntro]);
 
-  // Escape closes open drawers instantly (no entrance delay on keyboard action)
+  // Cmd/Ctrl+K opens Spotlight palette; Escape closes open overlays instantly
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
       if (e.key === "Escape") {
+        setPaletteOpen(false);
         setActiveDrawer(null);
         setTelemetryOpen(false);
       }
@@ -131,7 +141,10 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
         {/* Full-viewport 3D WebGL Wind Tunnel */}
         <div
           ref={viewportRef}
-          className="absolute inset-0 z-0 cursor-crosshair"
+          onPointerDown={() => {
+            if (hintVisible) setHintVisible(false);
+          }}
+          className="absolute inset-0 z-0 cursor-crosshair touch-none"
           aria-label="HoloForge 3D Viewport"
         />
 
@@ -216,6 +229,17 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
               onToggleFullscreen={() => void actions.toggleFullscreen()}
               onExportStl={actions.exportStl}
               onReplayIntro={handleReplayIntro}
+              onOpenPalette={() => setPaletteOpen(true)}
+            />
+
+            {/* Live Split-Screen Before/After Compare Wipe */}
+            <CompareSlider
+              active={state.compareActive && !zenMode}
+              split01={state.compareSplit}
+              metrics={state.metrics}
+              baselineMetrics={state.baselineMetrics}
+              onSplitChange={actions.setCompareSplit}
+              onClose={actions.toggleCompare}
             />
 
             {/* Single On-Demand Left Drawer (Sculpt / Aero / Studio) */}
@@ -225,6 +249,9 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
               brush={state.brush}
               visualMode={state.visualMode}
               wind={state.wind}
+              flowMode={state.flowMode}
+              exploded={state.exploded}
+              compareActive={state.compareActive}
               slicer={state.slicer}
               wakeSlicer={state.wakeSlicer}
               ghostCompare={state.ghostCompare}
@@ -276,6 +303,26 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
               onCaptureSnapshot={actions.captureSnapshot}
               onRecordTurntableClip={() => void actions.recordTurntableClip()}
               onTriggerOptimize={actions.triggerOptimize}
+              onSetFlowMode={actions.setFlowMode}
+              onToggleExploded={actions.toggleExploded}
+              onToggleCompare={actions.toggleCompare}
+              onExportSpecCard={() => void actions.exportSpecCard()}
+              onCopyShareLink={() => void actions.copyShareLink()}
+              onExportObj={actions.exportObj}
+              onExportGlb={() => void actions.exportGlb()}
+              onExportSvgRibs={actions.exportSvgRibs}
+              onSetTestMedium={actions.setTestMedium}
+              onToggleDrs={actions.toggleDrs}
+              onSaveVaultSlot={(slot) => void actions.saveToVaultSlot(slot)}
+              onLoadVaultSlot={actions.loadFromVaultSlot}
+              testMedium={state.testMedium}
+              drsOpen={state.drsOpen}
+              lbmSolver={state.lbmSolver}
+              cpProfile={state.cpProfile}
+              reynoldsLabel={`Re ${(state.diagnostics.reynolds / 1000).toFixed(0)}k`}
+              machLabel={`M ${state.diagnostics.mach.toFixed(2)}`}
+              vaultSlots={state.vaultSlots}
+              onSliderDetent={actions.playSliderDetent}
             />
 
             {/* Bare Open-Air Lower-Left Readout + On-Demand Right Drawer */}
@@ -295,6 +342,7 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
               expanded={telemetryOpen}
               hiddenByDrawer={activeDrawer !== null}
               zenMode={zenMode}
+              diagnostics={state.diagnostics}
               onToggleExpanded={handleToggleTelemetry}
             />
 
@@ -367,12 +415,14 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
               muted={state.muted}
               voiceSupported={state.voiceSupported}
               voiceStatus={state.voiceStatus}
+              voiceLang={state.voiceLang}
               cameraPreset={state.cameraPreset}
               zenMode={zenMode}
               onToggleDrawer={handleToggleDrawer}
               onToggleWind={actions.toggleWind}
               onToggleMute={actions.toggleMute}
               onToggleVoice={actions.toggleVoice}
+              onSetVoiceLang={actions.setVoiceLang}
               onSetCameraPreset={actions.setCameraPreset}
             />
 
@@ -394,11 +444,76 @@ function HoloStudio({ showIntro, onReplayIntro }: HoloStudioProps) {
               by-Arnavvv
             </motion.button>
 
+            {/* Ephemeral First-Visit Micro-Hint Pill (fades cleanly on first touch/drag) */}
+            <AnimatePresence>
+              {hintVisible && !zenMode && !activeDrawer && !telemetryOpen && !state.compareActive && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 0.72, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.25, delay: 0.6, ease: STUDIO_EASE }}
+                  className="pointer-events-none fixed left-1/2 bottom-[74px] -translate-x-1/2 z-20 hidden md:flex items-center gap-3 rounded-full px-3.5 py-1 atelier-dock font-mono text-[10px] tracking-[0.06em] text-[var(--ink-secondary)] whitespace-nowrap"
+                >
+                  <span>Left-drag sculpt</span>
+                  <span className="opacity-30">·</span>
+                  <span>Right-drag orbit</span>
+                  <span className="opacity-30">·</span>
+                  <span>⌘K Spotlight</span>
+                  <span className="opacity-30">·</span>
+                  <span>C Compare</span>
+                  <span className="opacity-30">·</span>
+                  <span>X Explode</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Studio Command Spotlight (Cmd/Ctrl+K) */}
+            <CommandPalette
+              open={paletteOpen}
+              preset={state.preset}
+              opticalFinish={state.opticalFinish}
+              studioMood={state.studioMood}
+              cameraPreset={state.cameraPreset}
+              windEnabled={state.wind.enabled}
+              flowMode={state.flowMode}
+              visualMode={state.visualMode}
+              exploded={state.exploded}
+              compareActive={state.compareActive}
+              onClose={() => setPaletteOpen(false)}
+              onSelectPreset={actions.selectPreset}
+              onSetOpticalFinish={actions.setOpticalFinish}
+              onSetStudioMood={actions.setStudioMood}
+              onSetCameraPreset={actions.setCameraPreset}
+              onToggleWind={actions.toggleWind}
+              onSetFlowMode={actions.setFlowMode}
+              onSetVisualMode={actions.setVisualMode}
+              onToggleExploded={actions.toggleExploded}
+              onToggleCompare={actions.toggleCompare}
+              onTriggerOptimize={actions.triggerOptimize}
+              onExportSpecCard={() => void actions.exportSpecCard()}
+              onCopyShareLink={() => void actions.copyShareLink()}
+              onExportStl={actions.exportStl}
+              onExportGlb={() => void actions.exportGlb()}
+              onExportSvgRibs={actions.exportSvgRibs}
+              onToggleDrs={actions.toggleDrs}
+              onResetMesh={actions.resetMesh}
+              onReplayIntro={handleReplayIntro}
+            />
+
+            {/* Screen-reader live region for mode/metric announcements */}
+            <div aria-live="polite" aria-atomic="true" className="sr-only">
+              {state.ariaLiveMessage}
+            </div>
+
             <HudOverlays
               toast={state.toast}
               exportSummary={state.exportSummary}
               voiceTranscript={state.voiceTranscript}
               voiceListening={voiceListening}
+              voiceStatus={state.voiceStatus}
+              voiceMessage={state.voiceMessage}
+              voiceSpeaking={state.voiceSpeaking}
+              voiceAnswer={state.voiceAnswer}
             />
 
             {/* Drag-and-Drop CAD Import Overlay */}

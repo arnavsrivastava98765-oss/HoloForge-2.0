@@ -371,17 +371,21 @@ const SURFACE_COMMON = /* glsl */ `
     return xz * w.y + xy * w.z + yz * w.x;
   }
 
-  // Procedural Forged Aerospace Carbon Composite + 24k Gold Leaf Flakes
+  // Organic marbled forged aerospace carbon composite + micro 24k gold leaf flecks
   vec2 sampleForgedGoldComposite(vec3 pos, vec3 viewDir, vec3 n) {
-    vec3 cellA = floor(pos * 13.5);
-    vec3 cellB = floor(pos * 23.0 + vec3(3.7, 7.1, 1.9));
-    float flakeA = hash13(cellA);
-    float flakeB = hash13(cellB);
-    float angleA = flakeA * 6.28318;
-    float strand = 0.5 + 0.5 * sin((pos.x * cos(angleA) + pos.z * sin(angleA)) * 42.0 + flakeB * 6.0);
-    float chipLuminance = mix(0.18, 0.92, flakeA * 0.65 + strand * 0.35);
-    float goldMask = smoothstep(0.84, 0.96, flakeB) * smoothstep(0.32, 0.88, flakeA + abs(dot(n, viewDir)) * 0.32);
-    return vec2(chipLuminance, goldMask);
+    vec3 warp = vec3(
+      valueNoise3(pos * 6.5 + vec3(1.2, 4.7, 2.3)),
+      valueNoise3(pos * 6.5 + vec3(5.9, 1.4, 8.1)),
+      valueNoise3(pos * 6.5 + vec3(3.1, 7.2, 0.6))
+    );
+    vec3 p = pos * 11.5 + (warp - 0.5) * 2.1;
+    float macroA = valueNoise3(p);
+    float macroB = valueNoise3(p * 2.15 + vec3(4.3, 1.9, 6.2));
+    float angleA = macroA * 6.28318;
+    float strand = 0.5 + 0.5 * sin((p.x * cos(angleA) + p.z * sin(angleA)) * 3.8 + macroB * 5.0);
+    float chipLuminance = mix(0.16, 0.88, smoothstep(0.22, 0.78, macroA * 0.62 + strand * 0.38));
+    float goldVeins = smoothstep(0.74, 0.90, macroB) * smoothstep(0.45, 0.85, macroA + abs(dot(n, viewDir)) * 0.25);
+    return vec2(chipLuminance, goldVeins);
   }
 
   // Analytical HDR studio photography softbox reflection dome with mood-synced lightformers
@@ -1770,6 +1774,7 @@ const RIBBON_FRAGMENT = /* glsl */ `
   uniform float uOpacity;
   uniform float uFlowSpeed;
   uniform float uDensity;
+  uniform float uFlowMode;
 
   varying vec2  vUv;
   varying vec3  vState;
@@ -1808,25 +1813,49 @@ const RIBBON_FRAGMENT = /* glsl */ `
     float mist = smoothstep(1.0, 0.08, across) * mix(0.24, 0.56, wispMain);
     float breakup = mix(1.0, 0.54 + wispFine * 0.62, turbulence);
 
-    // Dark-bay photographic vapor ramp (silver-white core, soft glacial acceleration, restrained amber wake)
+    // Mode 0: Vapor (photographic silver smoke)
     vec3 darkLaminar   = vec3(0.74, 0.80, 0.88);
     vec3 darkSuction   = vec3(0.46, 0.76, 0.92);
     vec3 darkCompress  = vec3(0.92, 0.64, 0.30);
     vec3 darkTurbulent = vec3(0.90, 0.30, 0.24);
-    vec3 darkColor = mix(darkLaminar, darkSuction, smoothstep(0.26, 0.76, suction));
-    darkColor = mix(darkColor, darkCompress, smoothstep(0.38, 0.74, pressure));
-    darkColor = mix(darkColor, darkTurbulent, smoothstep(0.44, 0.82, max(turbulence, pressure * 0.88)));
+    vec3 vaporColor = mix(darkLaminar, darkSuction, smoothstep(0.26, 0.76, suction));
+    vaporColor = mix(vaporColor, darkCompress, smoothstep(0.38, 0.74, pressure));
+    vaporColor = mix(vaporColor, darkTurbulent, smoothstep(0.44, 0.82, max(turbulence, pressure * 0.88)));
 
-    vec3 coreColor = darkColor * (0.94 + core * 0.28);
+    // Mode 1: Speed Map (crisp high-contrast velocity & stagnation thermals)
+    float speedSignal = clamp(suction * 0.72 + pressure * 0.45 + (1.0 - across) * 0.14, 0.0, 1.0);
+    vec3 speedSlow = vec3(0.24, 0.56, 0.88);
+    vec3 speedMid  = vec3(0.32, 0.86, 0.68);
+    vec3 speedFast = vec3(0.98, 0.72, 0.22);
+    vec3 speedPeak = vec3(0.96, 0.28, 0.22);
+    vec3 speedColor = mix(speedSlow, speedMid, smoothstep(0.18, 0.48, speedSignal));
+    speedColor = mix(speedColor, speedFast, smoothstep(0.48, 0.74, speedSignal));
+    speedColor = mix(speedColor, speedPeak, smoothstep(0.74, 0.96, speedSignal));
+
+    // Mode 2: Vortex Cores (subdued laminar veil, illuminated turbulent/helical cores)
+    float vortexSignal = clamp(turbulence * 0.95 + pressure * 0.4, 0.0, 1.0);
+    vec3 vortexColor = mix(vec3(0.24, 0.28, 0.34), vec3(0.98, 0.68, 0.24), smoothstep(0.25, 0.65, vortexSignal));
+    vortexColor = mix(vortexColor, vec3(0.98, 0.34, 0.30), smoothstep(0.62, 0.95, vortexSignal));
+
+    vec3 darkColor = vaporColor;
+    darkColor = mix(darkColor, speedColor, clamp(uFlowMode, 0.0, 1.0) * (1.0 - step(1.5, uFlowMode)));
+    darkColor = mix(darkColor, vortexColor, step(1.5, uFlowMode));
+
+    float modeAlphaBoost = mix(1.0, 1.28, clamp(uFlowMode, 0.0, 1.0) * (1.0 - step(1.5, uFlowMode)));
+    if (uFlowMode > 1.5) {
+      modeAlphaBoost = mix(0.22, 1.72, smoothstep(0.18, 0.72, vortexSignal));
+    }
+
+    vec3 coreColor = darkColor * (0.94 + core * 0.34);
 
     float endFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
-    float alpha = (core * 0.26 + mist * 0.13) * pulse * breakup * endFade * uOpacity * uDensity;
+    float alpha = (core * 0.26 + mist * 0.13) * pulse * breakup * endFade * uOpacity * uDensity * modeAlphaBoost;
 
     if (alpha < 0.004) {
       discard;
     }
 
-    gl_FragColor = vec4(coreColor, clamp(alpha, 0.0, 0.40));
+    gl_FragColor = vec4(coreColor, clamp(alpha, 0.0, 0.48));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -1838,6 +1867,7 @@ export interface RibbonUniforms {
   uFlowSpeed: { value: number };
   uDensity: { value: number };
   uWidthScale: { value: number };
+  uFlowMode: { value: number };
 }
 
 export interface RibbonMaterialBundle {
@@ -1854,6 +1884,7 @@ export function createStreamRibbonMaterial(
     uFlowSpeed: { value: 3.4 },
     uDensity: { value: 0.55 },
     uWidthScale: { value: widthScale },
+    uFlowMode: { value: 0 },
   };
 
   const material = new ShaderMaterial({

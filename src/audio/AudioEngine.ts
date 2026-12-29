@@ -20,6 +20,8 @@ export class AudioEngine {
   private muted = false;
   private windEnabled = false;
   private windSpeedKmh = 120;
+  private windBuffet = 0;
+  private lastDetentAt = 0;
   private disposed = false;
 
   public get isMuted(): boolean {
@@ -138,9 +140,10 @@ export class AudioEngine {
     }
   }
 
-  public updateWind(enabled: boolean, speedKmh: number): void {
+  public updateWind(enabled: boolean, speedKmh: number, buffet01 = 0): void {
     this.windEnabled = enabled;
     this.windSpeedKmh = speedKmh;
+    this.windBuffet = clamp01(buffet01);
 
     if (enabled && !this.muted) {
       this.ensureContext(true);
@@ -155,19 +158,80 @@ export class AudioEngine {
 
     const now = this.context.currentTime;
     const speedFactor = clamp01((this.windSpeedKmh - 20) / 280);
+    const buffet = this.windBuffet;
 
     if (!this.windEnabled || this.muted) {
       this.windGain.gain.setTargetAtTime(0, now, 0.14);
       return;
     }
 
-    const targetGain = 0.024 + speedFactor * 0.068;
-    const centerHz = 180 + speedFactor * 480;
-    const cutoffHz = 620 + speedFactor * 1450;
+    const targetGain = 0.022 + speedFactor * 0.062 + buffet * 0.028;
+    const centerHz = 180 + speedFactor * 480 + buffet * 160;
+    const cutoffHz = 620 + speedFactor * 1450 + buffet * 480;
 
     this.windGain.gain.setTargetAtTime(targetGain, now, 0.12);
     this.windBandpass.frequency.setTargetAtTime(centerHz, now, 0.12);
     this.windLowpass.frequency.setTargetAtTime(cutoffHz, now, 0.12);
+  }
+
+  /** Subtle mechanical detent tick pitched by normalized slider/control value (0..1). */
+  public playDetent(norm01 = 0.5): void {
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (nowMs - this.lastDetentAt < 38) {
+      return;
+    }
+    this.lastDetentAt = nowMs;
+
+    const context = this.ensureContext(true);
+    if (!context || !this.masterGain) {
+      return;
+    }
+
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    const n = clamp01(norm01);
+
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(920 + n * 620, now);
+    osc.frequency.exponentialRampToValueAtTime(480 + n * 240, now + 0.022);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.024, now + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.03);
+  }
+
+  /** Soft crystalline glass shimmer played on preset/material/compare reveals. */
+  public playShimmer(): void {
+    const context = this.ensureContext(true);
+    if (!context || !this.masterGain) {
+      return;
+    }
+
+    const now = context.currentTime;
+    const notes = [1046.5, 1318.5, 1567.98];
+    notes.forEach((hz, i) => {
+      const start = now + i * 0.028;
+      const osc = context.createOscillator();
+      const gain = context.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(hz, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.022, start + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
   }
 
   public playTick(): void {

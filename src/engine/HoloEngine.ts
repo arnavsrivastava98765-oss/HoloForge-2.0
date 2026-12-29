@@ -13,9 +13,11 @@ import {
   HemisphereLight,
   Line,
   LineBasicMaterial,
+  LineSegments,
   MOUSE,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   PerspectiveCamera,
   PlaneGeometry,
   PointLight,
@@ -40,7 +42,11 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
-import { DEFAULT_CUSTOM_SURFACE, PRESET_BY_ID } from "../constants";
+import {
+  DEFAULT_CUSTOM_SURFACE,
+  PRESET_BY_ID,
+  TEST_MEDIUMS,
+} from "../constants";
 import type {
   AeroDynamicsSnapshot,
   AeroMetricsSnapshot,
@@ -52,6 +58,7 @@ import type {
   CustomModelMeta,
   EngineCallbacks,
   ExportSummary,
+  FlowVizMode,
   OpticalFinishId,
   PolarSweepResult,
   PresetId,
@@ -59,10 +66,16 @@ import type {
   StageStyleId,
   StudioCustomSurface,
   StudioMoodId,
+  TestMediumId,
   VisualMode,
   WakeSlicerSettings,
   WindSettings,
 } from "../types";
+import {
+  exportAirfoilRibsSvg,
+  exportGlbFile,
+  exportObjFile,
+} from "../utils/cadExporters";
 import { downloadArrayBuffer, sanitiseFilename } from "../utils/download";
 import { clamp, damp, mulberry32 } from "../utils/math";
 import { runAoAPolarSweep } from "./AeroLab";
@@ -194,6 +207,7 @@ export class HoloEngine {
   private readonly scratchOffset = new Vector3();
   private readonly scratchWorldNormal = new Vector3();
   private readonly scratchUnitZ = new Vector3(0, 0, 1);
+  private readonly scratchRenderSize = new Vector2();
   private readonly spherical = new Spherical();
   private activeRecorder: MediaRecorder | null = null;
   private activeRecorderTimeout = 0;
@@ -205,6 +219,8 @@ export class HoloEngine {
   private readonly wireframe: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly ghostMesh: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly ghostUniforms: GhostCompareUniforms;
+  private readonly compareBaselineMesh: Mesh<BufferGeometry, MeshStandardMaterial>;
+  private readonly floorDatum: LineSegments<BufferGeometry, LineBasicMaterial>;
   private readonly wakeSlicerMesh: Mesh<PlaneGeometry, ShaderMaterial>;
   private readonly wakeSlicerUniforms: WakeSlicerUniforms;
   private readonly caliperGroup = new Group();
@@ -285,6 +301,16 @@ export class HoloEngine {
 
   private fpsFrames = 0;
   private fpsElapsed = 0;
+  private adaptiveElapsed = 0;
+  private adaptiveFrames = 0;
+  private adaptiveDprScale = 1;
+  private flowVizMode: FlowVizMode = "vapor";
+  private testMedium: TestMediumId = "sea-level";
+  private drsOpen = false;
+  private exploded = false;
+  private explodeFactor = 0;
+  private compareActive = false;
+  private compareSplit01 = 0.5;
   private lastMetricRefresh = 0;
   private lastDynamicsEmit = 0;
   private readonly reducedMotion =
@@ -474,6 +500,20 @@ export class HoloEngine {
     this.ghostMesh.renderOrder = 5;
     this.ghostMesh.visible = false;
 
+    this.compareBaselineMesh = new Mesh(
+      this.ghostMesh.geometry,
+      new MeshStandardMaterial({
+        color: "#98a9be",
+        roughness: 0.34,
+        metalness: 0.58,
+        emissive: "#0c1118",
+        emissiveIntensity: 0.35,
+      }),
+    );
+    this.compareBaselineMesh.name = "compare-baseline-solid";
+    this.compareBaselineMesh.renderOrder = 3;
+    this.compareBaselineMesh.visible = false;
+
     const pinGeo = new SphereGeometry(0.032, 18, 14);
     const pinMatA = new MeshBasicMaterial({ color: "#48d6ff" });
     const pinMatB = new MeshBasicMaterial({ color: "#f6c26b" });
@@ -508,6 +548,7 @@ export class HoloEngine {
     this.modelGroup.add(this.wingSkeleton.group);
     this.modelGroup.add(this.sculpt.mesh);
     this.modelGroup.add(this.ghostMesh);
+    this.modelGroup.add(this.compareBaselineMesh);
     this.modelGroup.add(this.caliperGroup);
     this.sculpt.mesh.add(this.wireframe);
     this.scene.add(this.modelGroup);
@@ -536,6 +577,9 @@ export class HoloEngine {
     this.floor.position.y = -1.42;
     this.floor.renderOrder = 0;
     this.scene.add(this.floor);
+
+    this.floorDatum = this.createFloorDatum();
+    this.scene.add(this.floorDatum);
 
     this.projectorStage = new HoloProjectorStage(this.microTextures);
     this.scene.add(this.projectorStage.group);
@@ -588,6 +632,8 @@ export class HoloEngine {
     AeroMetrics.windVector(this.wind.angleOfAttackDeg, this.windDirection);
     this.surface.uniforms.uWindDirection.value.copy(this.windDirection);
 
+    const mediumSpec =
+      TEST_MEDIUMS.find((m) => m.id === this.testMedium) ?? TEST_MEDIUMS[0];
     this.currentMetrics = this.metrics.compute({
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
@@ -595,6 +641,7 @@ export class HoloEngine {
       speedKmh: this.wind.speedKmh,
       angleOfAttackDeg: this.wind.angleOfAttackDeg,
       displayScale: this.currentDisplayScale,
+      densityKgM3: mediumSpec.densityKgM3,
     });
     this.baselineMetrics = {
       dragCoefficient: this.currentMetrics.dragCoefficient,
@@ -625,7 +672,56 @@ export class HoloEngine {
 
   private get pixelRatio(): number {
     if (this.isSoftwareGl) return 1;
-    return Math.min(window.devicePixelRatio || 1, 1.75);
+    const base = Math.min(window.devicePixelRatio || 1, 1.75);
+    return Math.max(1, base * this.adaptiveDprScale);
+  }
+
+  private createFloorDatum(): LineSegments<BufferGeometry, LineBasicMaterial> {
+    const verts: number[] = [];
+    const pushSeg = (x1: number, z1: number, x2: number, z2: number): void => {
+      verts.push(x1, 0, z1, x2, 0, z2);
+    };
+
+    // Subtle wind-tunnel floor ruler ticks every 0.45m (≈10 cm real scale)
+    for (let i = -4; i <= 4; i += 1) {
+      const x = i * 0.45;
+      const tick = i % 2 === 0 ? 0.14 : 0.075;
+      pushSeg(x, 1.55, x, 1.55 + tick);
+      pushSeg(x, -1.55, x, -1.55 - tick);
+    }
+
+    // Minimalist corner registration bracketsframing the specimen bay
+    const bx = 2.0;
+    const bz = 1.65;
+    const bl = 0.28;
+    const corners: Array<[number, number, number, number]> = [
+      [bx, bz, -1, -1],
+      [-bx, bz, 1, -1],
+      [bx, -bz, -1, 1],
+      [-bx, -bz, 1, 1],
+    ];
+    for (const [cx, cz, sx, sz] of corners) {
+      pushSeg(cx, cz, cx + sx * bl, cz);
+      pushSeg(cx, cz, cx, cz + sz * bl);
+    }
+
+    // Subtle longitudinal center datum rail ticks
+    pushSeg(-2.25, 0, -1.9, 0);
+    pushSeg(1.9, 0, 2.25, 0);
+
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new Float32BufferAttribute(verts, 3));
+    const mat = new LineBasicMaterial({
+      color: "#cbd5e1",
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    const lines = new LineSegments(geo, mat);
+    lines.name = "floor-datum-brackets";
+    lines.position.y = -1.414;
+    lines.renderOrder = 1;
+    return lines;
   }
 
   private handleUserCameraInteract = (): void => {
@@ -1087,6 +1183,8 @@ export class HoloEngine {
     }
 
     this.lastMetricRefresh = now;
+    const mediumSpec =
+      TEST_MEDIUMS.find((m) => m.id === this.testMedium) ?? TEST_MEDIUMS[0];
     this.currentMetrics = this.metrics.compute({
       geometry: this.sculpt.currentGeometry,
       windDirection: this.windDirection,
@@ -1094,6 +1192,7 @@ export class HoloEngine {
       speedKmh: this.wind.speedKmh,
       angleOfAttackDeg: this.wind.angleOfAttackDeg,
       displayScale: this.currentDisplayScale,
+      densityKgM3: mediumSpec.densityKgM3,
     });
 
     this.callbacks.onMetrics(this.currentMetrics);
@@ -1358,15 +1457,31 @@ export class HoloEngine {
       this.wakeSlicerUniforms.uModelCenter.value.copy(this.aeroPhysics.position);
     }
 
+    const targetExplode = this.exploded ? 1 : 0;
+    this.explodeFactor = this.reducedMotion
+      ? targetExplode
+      : damp(this.explodeFactor, targetExplode, 0.0025, deltaSeconds);
+    if (Math.abs(this.explodeFactor - targetExplode) < 0.002) {
+      this.explodeFactor = targetExplode;
+    }
+    this.sculpt.mesh.position.y = this.explodeFactor * 0.56;
+    this.hologramBack.position.y = this.explodeFactor * 0.56;
+    this.ghostMesh.position.y = this.explodeFactor * 0.56;
+    this.compareBaselineMesh.position.y = this.explodeFactor * 0.56;
+    this.wingSkeleton.group.position.y = -this.explodeFactor * 0.24;
+
     this.wingSkeleton.update({
       timeSeconds,
       flexAmount: holoState.flexAmount,
       flexSpan: holoState.flexSpan,
-      flapAngleRad: holoState.flapAngleRad,
+      flapAngleRad: holoState.flapAngleRad + (this.drsOpen ? -0.24 : 0),
       buildActive: holoState.buildActive,
       ribBuildY: holoState.ribBuildY,
       skinBuildY: holoState.skinBuildY,
-      skeletonOpacity: holoState.skeletonOpacity * this.skeletonVisibilityMult,
+      skeletonOpacity: Math.max(
+        holoState.skeletonOpacity * this.skeletonVisibilityMult,
+        this.explodeFactor * 0.94,
+      ),
       slicerActive: this.surface.uniforms.uSlicerActive.value,
       slicerHeight: this.surface.uniforms.uSlicerHeight.value,
       groupMatrixWorld: this.modelGroup.matrixWorld,
@@ -1384,6 +1499,9 @@ export class HoloEngine {
     this.floorUniforms.uModelOffset.value.copy(this.aeroPhysics.position);
     this.floorUniforms.uModelSpan.value =
       this.specimenHalfSpan * this.currentDisplayScale;
+    this.floorDatum.scale.setScalar(
+      clamp(0.75 + this.currentDisplayScale * 0.25, 0.72, 1.35),
+    );
     this.floorUniforms.uBeamIntensity.value = holoState.beamIntensity;
     this.floorUniforms.uWindActive.value = this.windOverlay;
     this.emitterLight.intensity =
@@ -1426,7 +1544,39 @@ export class HoloEngine {
       this.fpsElapsed = 0;
     }
 
-    if (this.isSoftwareGl || !this.composer) {
+    // Adaptive Quality Governor: step DPR gently down if sustained FPS < 42 on real GPUs
+    if (!this.isSoftwareGl) {
+      this.adaptiveFrames += 1;
+      this.adaptiveElapsed += deltaSeconds;
+      if (this.adaptiveElapsed >= 2.0) {
+        const avgFps = this.adaptiveFrames / this.adaptiveElapsed;
+        let nextScale = this.adaptiveDprScale;
+        if (avgFps < 42 && this.adaptiveDprScale > 0.62) {
+          nextScale = Math.max(0.62, this.adaptiveDprScale - 0.14);
+        } else if (avgFps > 56 && this.adaptiveDprScale < 1) {
+          nextScale = Math.min(1, this.adaptiveDprScale + 0.1);
+        }
+        if (Math.abs(nextScale - this.adaptiveDprScale) > 0.01) {
+          this.adaptiveDprScale = nextScale;
+          this.handleResize();
+        }
+        this.adaptiveFrames = 0;
+        this.adaptiveElapsed = 0;
+      }
+    }
+
+    if (this.compareActive) {
+      this.renderCompareSplitFrame();
+      if (this.isSoftwareGl) {
+        this.scheduleAfterDraw(() => {
+          if (!this.disposed) {
+            this.animationFrame = requestAnimationFrame(this.animate);
+          }
+        });
+      } else {
+        this.animationFrame = requestAnimationFrame(this.animate);
+      }
+    } else if (this.isSoftwareGl || !this.composer) {
       this.renderer.render(this.scene, this.camera);
       this.scheduleAfterDraw(() => {
         if (!this.disposed) {
@@ -1438,6 +1588,46 @@ export class HoloEngine {
       this.animationFrame = requestAnimationFrame(this.animate);
     }
   };
+
+  private renderCompareSplitFrame(): void {
+    this.renderer.getSize(this.scratchRenderSize);
+    const width = Math.max(1, Math.floor(this.scratchRenderSize.x));
+    const height = Math.max(1, Math.floor(this.scratchRenderSize.y));
+    const splitX = Math.max(1, Math.min(width - 1, Math.round(width * this.compareSplit01)));
+
+    const prevSculpt = this.sculpt.mesh.visible;
+    const prevBack = this.hologramBack.visible;
+    const prevGhost = this.ghostMesh.visible;
+    const prevBase = this.compareBaselineMesh.visible;
+
+    this.renderer.setScissorTest(true);
+
+    // Left pass: Baseline geometry silhouette
+    this.renderer.setScissor(0, 0, splitX, height);
+    this.renderer.setViewport(0, 0, width, height);
+    this.sculpt.mesh.visible = false;
+    this.hologramBack.visible = false;
+    this.ghostMesh.visible = false;
+    this.compareBaselineMesh.visible = true;
+    this.renderer.render(this.scene, this.camera);
+
+    // Right pass: Current sculpted specimen
+    this.renderer.setScissor(splitX, 0, width - splitX, height);
+    this.renderer.setViewport(0, 0, width, height);
+    this.compareBaselineMesh.visible = false;
+    this.sculpt.mesh.visible = prevSculpt;
+    this.hologramBack.visible = prevBack;
+    this.ghostMesh.visible = false;
+    this.renderer.render(this.scene, this.camera);
+
+    // Always restore scissor & visibility cleanly
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, width, height);
+    this.sculpt.mesh.visible = prevSculpt;
+    this.hologramBack.visible = prevBack;
+    this.ghostMesh.visible = prevGhost;
+    this.compareBaselineMesh.visible = prevBase;
+  }
 
   /**
    * Suspends the WebGL render loop while a full-screen video intro covers the viewport
@@ -1573,7 +1763,9 @@ export class HoloEngine {
 
   private refreshGhostBaselineGeometry(): void {
     const oldGeo = this.ghostMesh.geometry;
-    this.ghostMesh.geometry = this.sculpt.createBaselineGeometryCopy();
+    const nextGeo = this.sculpt.createBaselineGeometryCopy();
+    this.ghostMesh.geometry = nextGeo;
+    this.compareBaselineMesh.geometry = nextGeo;
     oldGeo.dispose();
   }
 
@@ -1713,6 +1905,167 @@ export class HoloEngine {
     this.ghostMesh.visible = enabled;
   }
 
+  public setFlowVizMode(mode: FlowVizMode): void {
+    this.flowVizMode = mode;
+    this.windTunnel.setFlowVizMode(mode);
+  }
+
+  public getFlowVizMode(): FlowVizMode {
+    return this.flowVizMode;
+  }
+
+  public setExplodedView(enabled: boolean): void {
+    this.exploded = enabled;
+    if (this.reducedMotion) {
+      this.explodeFactor = enabled ? 1 : 0;
+    }
+  }
+
+  public setCompareSplit(active: boolean, split01 = this.compareSplit01): void {
+    this.compareActive = active;
+    this.compareSplit01 = clamp(split01, 0.08, 0.92);
+  }
+
+  public setTestMedium(medium: TestMediumId): void {
+    this.testMedium = medium;
+    this.refreshMetrics(true);
+  }
+
+  public setDrsOpen(open: boolean): void {
+    this.drsOpen = open;
+    this.refreshMetrics(true);
+  }
+
+  public getCurrentGeometry(): BufferGeometry {
+    return this.sculpt.currentGeometry;
+  }
+
+  public getDisplayScale(): number {
+    return this.currentDisplayScale;
+  }
+
+  public getRawPositionsCopy(): Float32Array {
+    const pos = this.sculpt.currentGeometry.getAttribute("position");
+    return new Float32Array(pos.array as Float32Array);
+  }
+
+  public applyPositionsSnapshot(snapshot: Float32Array): boolean {
+    const pos = this.sculpt.currentGeometry.getAttribute("position");
+    if (!pos || pos.array.length !== snapshot.length) {
+      return false;
+    }
+    (pos.array as Float32Array).set(snapshot);
+    pos.needsUpdate = true;
+    this.sculpt.currentGeometry.computeVertexNormals();
+    this.sculpt.currentGeometry.computeBoundingBox();
+    this.refreshMetrics(true);
+    this.callbacks.onGeometryChanged();
+    return true;
+  }
+
+  public exportObj(): string {
+    const label = this.customModelMeta
+      ? this.customModelMeta.name
+      : PRESET_BY_ID[this.preset].name;
+    return exportObjFile(this.sculpt.currentGeometry, label);
+  }
+
+  public async exportGlb(): Promise<string> {
+    const label = this.customModelMeta
+      ? this.customModelMeta.name
+      : PRESET_BY_ID[this.preset].name;
+    return exportGlbFile(this.sculpt.mesh, label);
+  }
+
+  public exportSvgRibs(): string {
+    const label = this.customModelMeta
+      ? this.customModelMeta.name
+      : PRESET_BY_ID[this.preset].name;
+    return exportAirfoilRibsSvg(
+      this.sculpt.currentGeometry,
+      label,
+      this.activeRealWidthMm * this.currentDisplayScale,
+    );
+  }
+
+  public getRenderDiagnostics(): {
+    drawCalls: number;
+    triangles: number;
+    dpr: number;
+    reynolds: number;
+    mach: number;
+  } {
+    const medium =
+      TEST_MEDIUMS.find((m) => m.id === this.testMedium) ?? TEST_MEDIUMS[0];
+    const vMs = Math.max(1, this.wind.speedKmh / 3.6);
+    const charLenM = Math.max(0.05, (this.activeRealWidthMm * this.currentDisplayScale) / 1000 * 0.35);
+    const reynolds = (vMs * charLenM) / medium.kinematicViscosity;
+    const mach = vMs / medium.speedOfSoundMs;
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.currentMetrics.triangleCount,
+      dpr: this.pixelRatio,
+      reynolds,
+      mach,
+    };
+  }
+
+  public panCameraBy(dx: number, dy: number): void {
+    const forward = this.scratchOffset
+      .copy(this.controls.target)
+      .sub(this.camera.position)
+      .normalize();
+    const right = this.scratchWorldNormal
+      .crossVectors(forward, this.camera.up)
+      .normalize();
+    const up = new Vector3().crossVectors(right, forward).normalize();
+
+    const shift = right.multiplyScalar(dx).addScaledVector(up, dy);
+    this.controls.target.add(shift);
+    this.camera.position.add(shift);
+    this.camera.lookAt(this.controls.target);
+    this.controls.update();
+  }
+
+  public focusRegion(
+    region: "left" | "right" | "nose" | "tail" | "center",
+  ): void {
+    const half = this.specimenHalfSpan * this.currentDisplayScale * 0.72;
+    const targets: Record<
+      "left" | "right" | "nose" | "tail" | "center",
+      { pos: [number, number, number]; target: [number, number, number] }
+    > = {
+      left: { pos: [1.5, 0.95, -half - 2.0], target: [0, 0, -half] },
+      right: { pos: [1.5, 0.95, half + 2.0], target: [0, 0, half] },
+      nose: { pos: [-2.7, 0.72, 1.8], target: [-0.65, 0, 0] },
+      tail: { pos: [2.85, 0.86, 1.9], target: [0.65, 0, 0] },
+      center: { pos: [4.15, 2.02, 4.62], target: [0, 0, 0] },
+    };
+    const spec = targets[region];
+    this.introAnim.active = false;
+    this.turntableActive = false;
+    this.callbacks.onTurntableChange(false);
+
+    if (this.reducedMotion || this.isSoftwareGl) {
+      this.camera.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+      this.controls.target.set(spec.target[0], spec.target[1], spec.target[2]);
+      this.camera.lookAt(this.controls.target);
+      this.controls.update();
+      return;
+    }
+
+    this.cameraTween.active = true;
+    this.cameraTween.elapsed = 0;
+    this.cameraTween.startPos.copy(this.camera.position);
+    this.cameraTween.endPos.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    this.cameraTween.startTarget.copy(this.controls.target);
+    this.cameraTween.endTarget.set(
+      spec.target[0],
+      spec.target[1],
+      spec.target[2],
+    );
+  }
+
   public setWakeSlicer(settings: WakeSlicerSettings): void {
     this.wakeSlicer = { ...settings };
     this.wakeSlicerMesh.visible = settings.enabled;
@@ -1820,19 +2173,26 @@ export class HoloEngine {
     return { ...this.baselineMetrics };
   }
 
-  /** Renders synchronously and downloads a studio-grade PNG snapshot of the live 3D frame. */
-  public captureStudioSnapshot(): string {
-    if (this.isSoftwareGl || !this.composer) {
+  /** Synchronously renders the live frame and returns its PNG data URL without downloading. */
+  public captureRawViewportDataUrl(): string {
+    if (this.compareActive) {
+      this.renderCompareSplitFrame();
+    } else if (this.isSoftwareGl || !this.composer) {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render(0.016);
     }
+    return this.renderer.domElement.toDataURL("image/png");
+  }
+
+  /** Renders synchronously and downloads a studio-grade PNG snapshot of the live 3D frame. */
+  public captureStudioSnapshot(): string {
+    const dataUrl = this.captureRawViewportDataUrl();
 
     const label = this.customModelMeta
       ? this.customModelMeta.name
       : PRESET_BY_ID[this.preset].name;
     const filename = `HoloForge_${sanitiseFilename(label)}_${this.opticalFinish}.png`;
-    const dataUrl = this.renderer.domElement.toDataURL("image/png");
 
     const anchor = document.createElement("a");
     anchor.href = dataUrl;
@@ -2139,6 +2499,25 @@ export class HoloEngine {
     );
   }
 
+  /** High-sensitivity direct voice/keyboard camera turn (radians, intuitive screen direction). */
+  public turnCameraBy(yawRad: number, pitchRad: number): void {
+    this.introAnim.active = false;
+    this.cameraTween.active = false;
+    this.turntableActive = false;
+    this.callbacks.onTurntableChange(false);
+
+    this.pendingOrbitTheta = clamp(
+      this.pendingOrbitTheta - yawRad,
+      -2.4,
+      2.4,
+    );
+    this.pendingOrbitPhi = clamp(
+      this.pendingOrbitPhi + pitchRad,
+      -1.2,
+      1.2,
+    );
+  }
+
   public clearPendingCameraMotion(): void {
     this.pendingOrbitTheta = 0;
     this.pendingOrbitPhi = 0;
@@ -2146,11 +2525,11 @@ export class HoloEngine {
   }
 
   public zoomBy(factor: number): void {
-    const safeFactor = clamp(factor, 0.9, 1.12);
+    const safeFactor = clamp(factor, 0.62, 1.6);
     this.pendingZoomScale = clamp(
       this.pendingZoomScale * safeFactor,
-      0.7,
-      1.5,
+      0.55,
+      1.85,
     );
   }
 
@@ -2327,6 +2706,9 @@ export class HoloEngine {
     this.sculpt.dispose();
     this.ghostMesh.geometry.dispose();
     this.ghostMesh.material.dispose();
+    this.compareBaselineMesh.material.dispose();
+    this.floorDatum.geometry.dispose();
+    this.floorDatum.material.dispose();
     this.wakeSlicerMesh.geometry.dispose();
     this.wakeSlicerMesh.material.dispose();
     this.caliperPinA.geometry.dispose();

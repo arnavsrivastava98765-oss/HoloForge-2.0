@@ -5,7 +5,16 @@ export type PresetId =
   | "f1-front-wing"
   | "stealth-uav"
   | "wrist-splint"
-  | "clay-sphere";
+  | "swan-neck-wing"
+  | "ogival-delta"
+  | "speedform-coupe"
+  | "ducted-fan";
+
+export type TestMediumId =
+  | "sea-level"
+  | "high-altitude"
+  | "cold-track"
+  | "water-hydrofoil";
 
 export type SculptTool =
   | "pull"
@@ -24,6 +33,8 @@ export type InteractionMode = "mouse" | "hand";
 export type RendererStatus = "initializing" | "ready" | "lost" | "restored";
 
 export type SmokeRakeMode = "vertical" | "grid" | "wingtip";
+
+export type FlowVizMode = "vapor" | "speed" | "vortex";
 
 export type FlowRegime = "Laminar" | "Transitional" | "Turbulent" | "Separated";
 
@@ -240,7 +251,7 @@ export interface PresetMeta {
   description: string;
   realWidthMm: number;
   symmetryAxis: SymmetryAxis;
-  hotkey: "1" | "2" | "3" | "4" | "5";
+  hotkey: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8";
 }
 
 export interface SculptToolMeta {

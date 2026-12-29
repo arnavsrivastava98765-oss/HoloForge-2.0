@@ -12,6 +12,7 @@ import {
   Play,
   Redo2,
   RotateCcw,
+  Search,
   Undo2,
   Upload,
   Volume2,
@@ -58,6 +59,7 @@ interface TopBarProps {
   onToggleFullscreen: () => void;
   onExportStl: () => void;
   onReplayIntro?: () => void;
+  onOpenPalette?: () => void;
 }
 
 export function TopBar({
@@ -85,6 +87,7 @@ export function TopBar({
   onToggleFullscreen,
   onExportStl,
   onReplayIntro,
+  onOpenPalette,
 }: TopBarProps) {
   const prefersReduced = useReducedMotion();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -243,6 +246,18 @@ export function TopBar({
               )}
             </AnimatePresence>
           </div>
+
+          {onOpenPalette && (
+            <button
+              type="button"
+              onClick={onOpenPalette}
+              aria-label="Open command spotlight (Ctrl+K)"
+              className="hidden md:inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-sans text-[11px] font-medium text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            >
+              <Search className="h-3 w-3 opacity-75" />
+              <kbd className="font-mono text-[10px] opacity-80">⌘K</kbd>
+            </button>
+          )}
         </div>
 
         <input

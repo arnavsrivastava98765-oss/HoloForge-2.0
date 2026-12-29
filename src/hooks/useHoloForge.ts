@@ -12,6 +12,11 @@ import {
 import { evaluateAeroChallenge } from "../engine/AeroLab";
 import { parseCustomCadFile } from "../engine/CadImporter";
 import { HoloEngine } from "../engine/HoloEngine";
+import {
+  computeChordPressureProfile,
+  LbmSolver,
+  type ChordPressureSample,
+} from "../engine/LbmSolver";
 import { OPTICAL_FINISH_PROFILES } from "../engine/shaders";
 import { shouldIgnoreStageHotkey } from "../engine/StudioCustomizer";
 import type {
@@ -26,6 +31,7 @@ import type {
   ControlTab,
   CustomModelMeta,
   ExportSummary,
+  FlowVizMode,
   HudToast,
   InteractionMode,
   OpticalFinishId,
@@ -37,11 +43,24 @@ import type {
   StageStyleId,
   StudioCustomSurface,
   StudioMoodId,
+  TestMediumId,
   VisualMode,
   WakeSlicerSettings,
   WindSettings,
 } from "../types";
-import { formatBytes } from "../utils/math";
+import {
+  loadVaultSlots,
+  saveVaultSlot,
+  type VaultEntry,
+  type VaultSlotId,
+} from "../utils/designVault";
+import { clamp01, formatBytes, formatDuration } from "../utils/math";
+import type { VoiceIntent } from "../utils/voiceIntent";
+import { exportSpecSheetCardPng } from "../utils/specCardExporter";
+import {
+  decodeStudioShareParams,
+  encodeStudioShareUrl,
+} from "../utils/studioUrl";
 import { GestureController, type GestureReadout } from "../vision/GestureController";
 import {
   HandTracker,
@@ -51,7 +70,7 @@ import {
 } from "../vision/HandTracker";
 import {
   VoiceCommander,
-  type VoiceCommand,
+  type VoiceLang,
   type VoiceStatus,
 } from "../vision/VoiceCommander";
 
@@ -157,6 +176,17 @@ export interface HoloForgeState {
   caliper: CaliperState;
   interactionMode: InteractionMode;
   visualMode: VisualMode;
+  flowMode: FlowVizMode;
+  testMedium: TestMediumId;
+  drsOpen: boolean;
+  lbmSolver: LbmSolver | null;
+  cpProfile: ChordPressureSample[];
+  diagnostics: { drawCalls: number; dpr: number; reynolds: number; mach: number };
+  vaultSlots: Partial<Record<VaultSlotId, VaultEntry>>;
+  exploded: boolean;
+  compareActive: boolean;
+  compareSplit: number;
+  ariaLiveMessage: string;
   brush: BrushSettings;
   wind: WindSettings;
   slicer: SlicerSettings;
@@ -179,8 +209,11 @@ export interface HoloForgeState {
   activeHands: number;
   voiceSupported: boolean;
   voiceStatus: VoiceStatus;
+  voiceLang: VoiceLang;
+  voiceSpeaking: boolean;
   voiceMessage: string;
   voiceTranscript: string;
+  voiceAnswer: { id: number; question: string; answer: string } | null;
   toast: HudToast | null;
   exportSummary: ExportSummary | null;
 }
@@ -198,18 +231,32 @@ export function useHoloForge() {
 
   const toastTimerRef = useRef<number | null>(null);
   const exportTimerRef = useRef<number | null>(null);
+  const voiceAnswerTimerRef = useRef<number | null>(null);
+  const voiceAnswerIdRef = useRef(0);
   const toastIdRef = useRef(0);
 
-  const [preset, setPresetState] = useState<PresetId>("drone-wing");
+  const initialShare = useMemo(
+    () =>
+      typeof window !== "undefined"
+        ? decodeStudioShareParams(window.location.search)
+        : {},
+    [],
+  );
+
+  const [preset, setPresetState] = useState<PresetId>(
+    initialShare.preset ?? "drone-wing",
+  );
   const [customModel, setCustomModel] = useState<CustomModelMeta | null>(null);
   const [activeTab, setActiveTab] = useState<ControlTab>("sculpt");
-  const [opticalFinish, setOpticalFinishState] =
-    useState<OpticalFinishId>("smoked-carbon");
+  const [opticalFinish, setOpticalFinishState] = useState<OpticalFinishId>(
+    initialShare.finish ?? "smoked-carbon",
+  );
   const [customSurface, setCustomSurfaceState] = useState<StudioCustomSurface>({
     ...DEFAULT_CUSTOM_SURFACE,
   });
-  const [studioMood, setStudioMoodState] =
-    useState<StudioMoodId>("obsidian-noir");
+  const [studioMood, setStudioMoodState] = useState<StudioMoodId>(
+    initialShare.mood ?? "obsidian-noir",
+  );
   const [stageStyle, setStageStyleState] = useState<StageStyleId>("halo-ring");
   const [cameraPreset, setCameraPresetState] = useState<CameraPresetId>("hero");
   const [turntableActive, setTurntableActive] = useState(false);
@@ -226,8 +273,37 @@ export function useHoloForge() {
   const [interactionMode, setInteractionModeState] =
     useState<InteractionMode>("mouse");
   const [visualMode, setVisualModeState] = useState<VisualMode>("hologram");
+  const [flowMode, setFlowModeState] = useState<FlowVizMode>(
+    initialShare.flowMode ?? "vapor",
+  );
+  const [testMedium, setTestMediumState] = useState<TestMediumId>("sea-level");
+  const [drsOpen, setDrsOpenState] = useState(false);
+  const [lbmSolver, setLbmSolver] = useState<LbmSolver | null>(null);
+  const [cpProfile, setCpProfile] = useState<ChordPressureSample[]>([]);
+  const [diagnostics, setDiagnostics] = useState({
+    drawCalls: 0,
+    dpr: 1,
+    reynolds: 120000,
+    mach: 0.08,
+  });
+  const [vaultSlots, setVaultSlots] = useState<Partial<Record<VaultSlotId, VaultEntry>>>({});
+  const [exploded, setExplodedState] = useState(false);
+  const [compareActive, setCompareActiveState] = useState(false);
+  const [compareSplit, setCompareSplitState] = useState(0.5);
+  const [ariaLiveMessage, setAriaLiveMessage] = useState("");
   const [brush, setBrushState] = useState<BrushSettings>(INITIAL_BRUSH);
-  const [wind, setWindState] = useState<WindSettings>(INITIAL_WIND);
+  const [wind, setWindState] = useState<WindSettings>(() => ({
+    ...INITIAL_WIND,
+    ...(typeof initialShare.windEnabled === "boolean"
+      ? { enabled: initialShare.windEnabled }
+      : {}),
+    ...(typeof initialShare.speedKmh === "number"
+      ? { speedKmh: initialShare.speedKmh }
+      : {}),
+    ...(typeof initialShare.aoaDeg === "number"
+      ? { angleOfAttackDeg: initialShare.aoaDeg }
+      : {}),
+  }));
   const [slicer, setSlicerState] = useState<SlicerSettings>(INITIAL_SLICER);
 
   const [metrics, setMetrics] = useState<AeroMetricsSnapshot>(INITIAL_METRICS);
@@ -260,12 +336,19 @@ export function useHoloForge() {
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>(
     VoiceCommander.isSupported() ? "idle" : "unsupported",
   );
+  const [voiceLang, setVoiceLangState] = useState<VoiceLang>("en-US");
+  const [voiceSpeaking, setVoiceSpeaking] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState(
     VoiceCommander.isSupported()
       ? "Voice co-pilot ready"
       : "SpeechRecognition unsupported in this browser",
   );
   const [voiceTranscript, setVoiceTranscript] = useState("");
+  const [voiceAnswer, setVoiceAnswer] = useState<{
+    id: number;
+    question: string;
+    answer: string;
+  } | null>(null);
   const [toast, setToast] = useState<HudToast | null>(null);
   const [exportSummary, setExportSummary] = useState<ExportSummary | null>(
     null,
@@ -283,6 +366,50 @@ export function useHoloForge() {
   customSurfaceRef.current = customSurface;
   const opticalFinishRef = useRef(opticalFinish);
   opticalFinishRef.current = opticalFinish;
+  const studioMoodRef = useRef(studioMood);
+  studioMoodRef.current = studioMood;
+  const presetRef = useRef(preset);
+  presetRef.current = preset;
+  const flowModeRef = useRef(flowMode);
+  flowModeRef.current = flowMode;
+  const compareActiveRef = useRef(compareActive);
+  compareActiveRef.current = compareActive;
+  const compareSplitRef = useRef(compareSplit);
+  compareSplitRef.current = compareSplit;
+  const customModelRef = useRef(customModel);
+  customModelRef.current = customModel;
+  const polarSweepRef = useRef(polarSweep);
+  polarSweepRef.current = polarSweep;
+  const metricsRef = useRef(metrics);
+  metricsRef.current = metrics;
+  const lbmSolverRef = useRef<LbmSolver | null>(null);
+  const drsOpenRef = useRef(drsOpen);
+  drsOpenRef.current = drsOpen;
+  const testMediumRef = useRef(testMedium);
+  testMediumRef.current = testMedium;
+
+  const refreshCfdProfile = useCallback((): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const geo = engine.getCurrentGeometry();
+    setCpProfile(
+      computeChordPressureProfile(
+        geo,
+        windRef.current.angleOfAttackDeg,
+        drsOpenRef.current,
+      ),
+    );
+    if (lbmSolverRef.current) {
+      lbmSolverRef.current.updateMaskFromGeometry(geo, windRef.current.angleOfAttackDeg);
+      lbmSolverRef.current.setFlowParams(windRef.current.speedKmh, drsOpenRef.current);
+      lbmSolverRef.current.resetFlow();
+    }
+  }, []);
+
+  const announce = useCallback((message: string): void => {
+    setAriaLiveMessage("");
+    window.setTimeout(() => setAriaLiveMessage(message), 20);
+  }, []);
 
   const pushToast = useCallback(
     (title: string, detail: string, tone: HudToast["tone"] = "cyan"): void => {
@@ -308,6 +435,7 @@ export function useHoloForge() {
       if (engineRef.current) {
         setBaselineMetrics(engineRef.current.getBaselineMetrics());
       }
+      refreshCfdProfile();
       gestureRef.current?.setCurrentScale(1);
       const meta = PRESET_BY_ID[nextPreset];
       pushToast("PRESET LOADED", `${meta.name} (${meta.code})`, "cyan");
@@ -442,6 +570,245 @@ export function useHoloForge() {
       setIsRecordingClip(false);
     }
   }, [isRecordingClip, pushToast]);
+
+  const setFlowMode = useCallback(
+    (nextMode: FlowVizMode): void => {
+      audioRef.current?.playTick();
+      flowModeRef.current = nextMode;
+      setFlowModeState(nextMode);
+      engineRef.current?.setFlowVizMode(nextMode);
+      const label =
+        nextMode === "speed"
+          ? "Speed Map"
+          : nextMode === "vortex"
+            ? "Vortex Cores"
+            : "Photographic Vapor";
+      announce(`Flow mode ${label}`);
+      pushToast("FLOW MODE", label, "cyan");
+    },
+    [announce, pushToast],
+  );
+
+  const toggleExploded = useCallback((): void => {
+    audioRef.current?.playShimmer();
+    setExplodedState((prev) => {
+      const next = !prev;
+      engineRef.current?.setExplodedView(next);
+      announce(next ? "Exploded rib view active" : "Wing shell assembled");
+      pushToast(
+        "STRUCTURAL VIEW",
+        next ? "Outer skin lifted — internal ribs exposed" : "Shell assembled",
+        "amber",
+      );
+      return next;
+    });
+  }, [announce, pushToast]);
+
+  const toggleCompare = useCallback((): void => {
+    audioRef.current?.playShimmer();
+    setCompareActiveState((prev) => {
+      const next = !prev;
+      compareActiveRef.current = next;
+      engineRef.current?.setCompareSplit(next, compareSplitRef.current);
+      announce(
+        next ? "Split-screen baseline compare active" : "Split-screen compare closed",
+      );
+      pushToast(
+        "SPLIT COMPARE",
+        next ? "Drag titanium divider to compare Baseline vs Current" : "Normal view restored",
+        "cyan",
+      );
+      return next;
+    });
+  }, [announce, pushToast]);
+
+  const setCompareSplit = useCallback((split01: number): void => {
+    const clamped = Math.max(0.08, Math.min(0.92, split01));
+    compareSplitRef.current = clamped;
+    setCompareSplitState(clamped);
+    engineRef.current?.setCompareSplit(compareActiveRef.current, clamped);
+  }, []);
+
+  const exportSpecCard = useCallback(async (): Promise<void> => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const dataUrl = engine.captureRawViewportDataUrl();
+      const finishMeta = OPTICAL_FINISHES.find((f) => f.id === opticalFinishRef.current);
+      const moodMeta = STUDIO_MOODS.find((m) => m.id === studioMoodRef.current);
+      const specimenName = customModelRef.current
+        ? customModelRef.current.name
+        : PRESET_BY_ID[presetRef.current].name;
+      await exportSpecSheetCardPng({
+        webglSnapshotDataUrl: dataUrl,
+        specimenName,
+        finishLabel: finishMeta?.label ?? opticalFinishRef.current,
+        moodLabel: moodMeta?.label ?? studioMoodRef.current,
+        aoaDeg: windRef.current.angleOfAttackDeg,
+        windSpeedKmh: windRef.current.speedKmh,
+        windEnabled: windRef.current.enabled,
+        metrics: metricsRef.current,
+        polarPoints: polarSweepRef.current?.points,
+      });
+      audioRef.current?.playExport();
+      announce("Spec-sheet poster PNG downloaded");
+      pushToast("SPEC CARD SAVED", "1600×1000 studio poster exported", "emerald");
+    } catch {
+      pushToast("EXPORT ERROR", "Unable to generate spec-sheet PNG.", "amber");
+    }
+  }, [announce, pushToast]);
+
+  const copyShareLink = useCallback(async (): Promise<void> => {
+    const originAndPath = `${window.location.origin}${window.location.pathname}`;
+    const url = encodeStudioShareUrl(originAndPath, {
+      preset: presetRef.current,
+      finish: opticalFinishRef.current,
+      mood: studioMoodRef.current,
+      aoaDeg: windRef.current.angleOfAttackDeg,
+      speedKmh: windRef.current.speedKmh,
+      windEnabled: windRef.current.enabled,
+      flowMode: flowModeRef.current,
+    });
+    try {
+      await navigator.clipboard.writeText(url);
+      audioRef.current?.playChime();
+      announce("Shareable studio link copied");
+      pushToast("LINK COPIED", "Exact finish, world, AoA & wind encoded", "emerald");
+    } catch {
+      pushToast("SHARE LINK READY", url, "cyan");
+    }
+  }, [announce, pushToast]);
+
+  const playSliderDetent = useCallback((norm01: number): void => {
+    audioRef.current?.playDetent(norm01);
+  }, []);
+
+  const setTestMedium = useCallback(
+    (medium: TestMediumId): void => {
+      audioRef.current?.playTick();
+      testMediumRef.current = medium;
+      setTestMediumState(medium);
+      engineRef.current?.setTestMedium(medium);
+      if (engineRef.current) {
+        setDiagnostics(engineRef.current.getRenderDiagnostics());
+      }
+      const label =
+        medium === "water-hydrofoil"
+          ? "Water (Hydrofoil)"
+          : medium === "high-altitude"
+            ? "High Altitude 3km"
+            : medium === "cold-track"
+              ? "Cold Track 5°C"
+              : "Sea Level Air";
+      pushToast("TEST MEDIUM", label, "cyan");
+    },
+    [pushToast],
+  );
+
+  const setDrsOpen = useCallback(
+    (open: boolean): void => {
+      audioRef.current?.playTick();
+      drsOpenRef.current = open;
+      setDrsOpenState(open);
+      engineRef.current?.setDrsOpen(open);
+      refreshCfdProfile();
+      pushToast("DRS / FLAP", open ? "Flap pitched open (low drag)" : "Flap closed (max downforce)", "amber");
+    },
+    [pushToast, refreshCfdProfile],
+  );
+
+  const toggleDrs = useCallback((): void => {
+    setDrsOpen(!drsOpenRef.current);
+  }, [setDrsOpen]);
+
+  const exportObj = useCallback((): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const name = engine.exportObj();
+    audioRef.current?.playExport();
+    pushToast("OBJ EXPORTED", name, "emerald");
+  }, [pushToast]);
+
+  const exportGlb = useCallback(async (): Promise<void> => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const name = await engine.exportGlb();
+      audioRef.current?.playExport();
+      pushToast("GLB EXPORTED", name, "emerald");
+    } catch {
+      pushToast("EXPORT ERROR", "Unable to encode GLB scene.", "amber");
+    }
+  }, [pushToast]);
+
+  const exportSvgRibs = useCallback((): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const name = engine.exportSvgRibs();
+      audioRef.current?.playExport();
+      pushToast("LASER-CUT SVG", name, "emerald");
+    } catch {
+      pushToast("EXPORT ERROR", "Unable to slice rib profiles.", "amber");
+    }
+  }, [pushToast]);
+
+  const saveToVaultSlot = useCallback(
+    async (slot: VaultSlotId): Promise<void> => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const entry: VaultEntry = {
+        slot,
+        savedAt: Date.now(),
+        preset: presetRef.current,
+        finish: opticalFinishRef.current,
+        mood: studioMoodRef.current,
+        flowMode: flowModeRef.current,
+        aoaDeg: windRef.current.angleOfAttackDeg,
+        speedKmh: windRef.current.speedKmh,
+        dragCd: metricsRef.current.dragCoefficient,
+        liftToDrag: metricsRef.current.liftToDragRatio,
+        thumbnailDataUrl: engine.captureRawViewportDataUrl(),
+        positions: engine.getRawPositionsCopy(),
+      };
+      try {
+        await saveVaultSlot(entry);
+        setVaultSlots((prev) => ({ ...prev, [slot]: entry }));
+        audioRef.current?.playChime();
+        pushToast(`VAULT SLOT ${slot}`, `Saved ${entry.liftToDrag.toFixed(2)} L/D`, "emerald");
+      } catch {
+        pushToast("VAULT UNAVAILABLE", "IndexedDB storage blocked.", "amber");
+      }
+    },
+    [pushToast],
+  );
+
+  const loadFromVaultSlot = useCallback(
+    (slot: VaultSlotId): void => {
+      const entry = vaultSlots[slot];
+      const engine = engineRef.current;
+      if (!entry || !engine) return;
+      setPresetState(entry.preset);
+      engine.setPreset(entry.preset);
+      engine.applyPositionsSnapshot(entry.positions);
+      setOpticalFinish(entry.finish);
+      setStudioMood(entry.mood);
+      setFlowMode(entry.flowMode);
+      const nextWind: WindSettings = {
+        ...windRef.current,
+        angleOfAttackDeg: entry.aoaDeg,
+        speedKmh: entry.speedKmh,
+      };
+      windRef.current = nextWind;
+      setWindState(nextWind);
+      engine.setWind(nextWind);
+      audioRef.current?.updateWind(nextWind.enabled, nextWind.speedKmh);
+      refreshCfdProfile();
+      audioRef.current?.playShimmer();
+      pushToast(`LOADED SLOT ${slot}`, `${entry.liftToDrag.toFixed(2)} L/D restored`, "cyan");
+    },
+    [vaultSlots, setOpticalFinish, setStudioMood, setFlowMode, refreshCfdProfile, pushToast],
+  );
 
   const toggleGhostCompare = useCallback((): void => {
     audioRef.current?.playTick();
@@ -655,7 +1022,10 @@ export function useHoloForge() {
     setWindState(next);
     engineRef.current?.setWind(next);
     audioRef.current?.updateWind(next.enabled, next.speedKmh);
-  }, []);
+    if (patch.angleOfAttackDeg !== undefined || patch.speedKmh !== undefined) {
+      refreshCfdProfile();
+    }
+  }, [refreshCfdProfile]);
 
   const toggleWind = useCallback((): void => {
     audioRef.current?.playTick();
@@ -720,6 +1090,9 @@ export function useHoloForge() {
       setExportSummary(summary);
       if (exportTimerRef.current !== null) {
         window.clearTimeout(exportTimerRef.current);
+      }
+      if (voiceAnswerTimerRef.current !== null) {
+        window.clearTimeout(voiceAnswerTimerRef.current);
       }
       exportTimerRef.current = window.setTimeout(() => {
         setExportSummary(null);
@@ -840,8 +1213,12 @@ export function useHoloForge() {
     [pushToast, stopHandTracking],
   );
 
+  const setVoiceLang = useCallback((lang: VoiceLang): void => {
+    setVoiceLangState(lang);
+    voiceRef.current?.setLanguage(lang);
+  }, []);
+
   const toggleVoice = useCallback((): void => {
-    audioRef.current?.playTick();
     const voice = voiceRef.current;
     if (!voice) {
       return;
@@ -858,14 +1235,17 @@ export function useHoloForge() {
 
     if (voice.isListening) {
       voice.stop();
+      audioRef.current?.playTick();
       pushToast("VOICE CO-PILOT", "Microphone muted", "cyan");
     } else {
+      // Start OS mic FIRST synchronously on click gesture — avoids competing
+      // AudioContext/WASAPI lock stalling mic startup on Windows.
       const ok = voice.start();
       if (ok) {
         pushToast(
-          "VOICE CO-PILOT ACTIVE",
-          "Try: 'wind tunnel', 'heatmap', 'optimize', 'export'",
-          "emerald",
+          "VOICE STARTING",
+          "Opening mic — try “right”, “left”, “zoom in”, “swan neck”",
+          "cyan",
         );
       }
     }
@@ -875,8 +1255,32 @@ export function useHoloForge() {
   const actionsRef = useRef({
     toggleSymmetry,
     toggleWind,
+    updateWind,
+    setFlowMode,
     toggleHeatmap,
     toggleSlicer,
+    setVisualMode,
+    setSlicerLayer,
+    toggleExploded,
+    toggleCompare,
+    toggleGhostCompare,
+    toggleWakeSlicer,
+    updateWakeSlicer,
+    setTool,
+    updateBrush,
+    setOpticalFinish,
+    setStudioMood,
+    setCameraPreset,
+    setTestMedium,
+    setDrsOpen,
+    runPolarSweep,
+    captureSnapshot,
+    exportSpecCard,
+    copyShareLink,
+    exportObj,
+    exportGlb,
+    exportSvgRibs,
+    saveToVaultSlot,
     triggerOptimize,
     exportStl,
     undo,
@@ -889,8 +1293,32 @@ export function useHoloForge() {
   actionsRef.current = {
     toggleSymmetry,
     toggleWind,
+    updateWind,
+    setFlowMode,
     toggleHeatmap,
     toggleSlicer,
+    setVisualMode,
+    setSlicerLayer,
+    toggleExploded,
+    toggleCompare,
+    toggleGhostCompare,
+    toggleWakeSlicer,
+    updateWakeSlicer,
+    setTool,
+    updateBrush,
+    setOpticalFinish,
+    setStudioMood,
+    setCameraPreset,
+    setTestMedium,
+    setDrsOpen,
+    runPolarSweep,
+    captureSnapshot,
+    exportSpecCard,
+    copyShareLink,
+    exportObj,
+    exportGlb,
+    exportSvgRibs,
+    saveToVaultSlot,
     triggerOptimize,
     exportStl,
     undo,
@@ -912,7 +1340,7 @@ export function useHoloForge() {
     const audio = new AudioEngine();
     audioRef.current = audio;
 
-    const engine = new HoloEngine(host, "drone-wing", {
+    const engine = new HoloEngine(host, presetRef.current, {
       onMetrics: (nextMetrics) => {
         setMetrics(nextMetrics);
         if (engineRef.current) {
@@ -924,8 +1352,22 @@ export function useHoloForge() {
         }
       },
       onBrushHit: (hit) => setBrushHit(hit),
-      onFps: (nextFps) => setFps(nextFps),
-      onDynamics: (nextDynamics) => setDynamics(nextDynamics),
+      onFps: (nextFps) => {
+        setFps(nextFps);
+        if (engineRef.current) {
+          setDiagnostics(engineRef.current.getRenderDiagnostics());
+        }
+      },
+      onDynamics: (nextDynamics) => {
+        setDynamics(nextDynamics);
+        if (windRef.current.enabled) {
+          audioRef.current?.updateWind(
+            true,
+            windRef.current.speedKmh,
+            clamp01(nextDynamics.vibrationG / 1.5),
+          );
+        }
+      },
       onHistoryChange: (undoAvailable, redoAvailable) => {
         setCanUndo(undoAvailable);
         setCanRedo(redoAvailable);
@@ -956,7 +1398,24 @@ export function useHoloForge() {
     engine.setWind(windRef.current);
     engine.setSlicer(slicerRef.current);
     engine.setVisualMode(visualModeRef.current);
+    engine.setOpticalFinish(opticalFinishRef.current);
+    engine.setStudioMood(studioMoodRef.current);
+    engine.setFlowVizMode(flowModeRef.current);
     engineRef.current = engine;
+    const solver = new LbmSolver(96, 40);
+    solver.updateMaskFromGeometry(engine.getCurrentGeometry(), windRef.current.angleOfAttackDeg);
+    solver.setFlowParams(windRef.current.speedKmh, drsOpenRef.current);
+    solver.resetFlow();
+    lbmSolverRef.current = solver;
+    setLbmSolver(solver);
+    setCpProfile(
+      computeChordPressureProfile(
+        engine.getCurrentGeometry(),
+        windRef.current.angleOfAttackDeg,
+        drsOpenRef.current,
+      ),
+    );
+    void loadVaultSlots().then((slots) => setVaultSlots(slots));
     setMetrics(engine.getMetrics());
     setBaselineMetrics(engine.getBaselineMetrics());
     setSparkline([...engine.getSparkline()]);
@@ -1066,42 +1525,222 @@ export function useHoloForge() {
         setVoiceStatus(status);
         setVoiceMessage(message);
       },
-      onTranscript: (transcript) => {
-        setVoiceTranscript(transcript);
+      onSpeechActive: (speaking) => {
+        setVoiceSpeaking(speaking);
       },
-      onCommand: (command: VoiceCommand, transcript: string) => {
-        audio.playChime();
+      onTranscript: (transcript) => {
+        setVoiceTranscript((prev) => (prev === transcript ? prev : transcript));
+      },
+      onUnmatched: (transcript) => {
         actionsRef.current.pushToast(
-          `VOICE // "${transcript.toUpperCase()}"`,
-          `Executing ${command.toUpperCase()} command`,
-          "emerald",
+          `HEARD “${transcript}”`,
+          "Try: “zoom right”, “wind 220”, “swan neck”, or “what’s the drag?”",
+          "amber",
         );
+      },
+      onIntent: (intent: VoiceIntent, transcript: string) => {
+        const a = actionsRef.current;
+        const reply = (msg: string) => {
+          a.pushToast(`VOICE · “${transcript}”`, msg, "emerald");
+        };
 
-        switch (command) {
+        switch (intent.type) {
+          case "camera-zoom":
+            engine.zoomBy(intent.factor);
+            audio.playTick();
+            reply(intent.label);
+            break;
+          case "camera-pan":
+            engine.panCameraBy(intent.dx, intent.dy);
+            audio.playTick();
+            reply(intent.label);
+            break;
+          case "camera-orbit":
+            engine.turnCameraBy(intent.dTheta, intent.dPhi);
+            audio.playTick();
+            reply(intent.label);
+            break;
+          case "camera-focus":
+            engine.focusRegion(intent.target);
+            audio.playChime();
+            reply(`Focused ${intent.label}`);
+            break;
+          case "camera-preset":
+            a.setCameraPreset(intent.preset);
+            break;
+          case "turntable":
+            engine.setTurntable(intent.enabled);
+            reply(intent.enabled ? "Turntable spinning" : "Turntable stopped");
+            break;
           case "wind":
-            actionsRef.current.toggleWind();
+            a.updateWind({ enabled: intent.enabled });
+            reply(intent.enabled ? "Wind tunnel active" : "Wind paused");
             break;
-          case "heatmap":
-            actionsRef.current.toggleHeatmap();
+          case "wind-speed": {
+            const next =
+              typeof intent.kmh === "number"
+                ? intent.kmh
+                : Math.max(20, Math.min(300, windRef.current.speedKmh + (intent.delta ?? 0)));
+            a.updateWind({ enabled: true, speedKmh: next });
+            reply(`Wind ${next} km/h`);
             break;
+          }
+          case "aoa":
+            if (intent.optimal && polarSweepRef.current) {
+              a.updateWind({ angleOfAttackDeg: polarSweepRef.current.optimalAoA });
+              reply(`Optimal AoA ${polarSweepRef.current.optimalAoA}°`);
+            } else if (typeof intent.deg === "number") {
+              a.updateWind({ angleOfAttackDeg: intent.deg });
+              reply(`Angle of attack ${intent.deg}°`);
+            }
+            break;
+          case "flow-mode":
+            a.setFlowMode(intent.mode);
+            break;
+          case "drs":
+            a.setDrsOpen(intent.open);
+            break;
+          case "medium":
+            a.setTestMedium(intent.medium);
+            break;
+          case "preset":
+            a.selectPreset(intent.preset);
+            break;
+          case "finish":
+            a.setOpticalFinish(intent.finish);
+            break;
+          case "mood":
+            a.setStudioMood(intent.mood);
+            break;
+          case "tool":
+            a.setTool(intent.tool);
+            reply(`${intent.tool} tool`);
+            break;
+          case "brush-size": {
+            const nextR = Math.max(0.1, Math.min(0.75, Number((brushRef.current.radius + intent.delta).toFixed(2))));
+            a.updateBrush({ radius: nextR });
+            reply(`Brush radius ${nextR.toFixed(2)}`);
+            break;
+          }
+          case "model-scale": {
+            const cur = engine.getDisplayScale();
+            const nextS = intent.absolute ?? Math.max(0.6, Math.min(1.7, cur + (intent.delta ?? 0)));
+            engine.setDisplayScale(nextS);
+            reply(`Scale ${nextS.toFixed(2)}×`);
+            break;
+          }
           case "symmetry":
-            actionsRef.current.toggleSymmetry();
+            if (brushRef.current.symmetry !== intent.enabled) a.toggleSymmetry();
+            reply(intent.enabled ? "Mirror symmetry on" : "Mirror symmetry off");
+            break;
+          case "visual-mode":
+            a.setVisualMode(intent.mode);
+            reply(`${intent.mode} mode`);
+            break;
+          case "slicer-layer":
+            a.setVisualMode("slicer");
+            a.setSlicerLayer(intent.percent);
+            reply(`Slice cut ${intent.percent}%`);
+            break;
+          case "exploded":
+            setExplodedState(intent.enabled);
+            engine.setExplodedView(intent.enabled);
+            reply(intent.enabled ? "Exploded rib view" : "Shell assembled");
+            break;
+          case "compare":
+            compareActiveRef.current = intent.enabled;
+            setCompareActiveState(intent.enabled);
+            engine.setCompareSplit(intent.enabled, compareSplitRef.current);
+            reply(intent.enabled ? "Split compare active" : "Compare closed");
+            break;
+          case "ghost":
+            setGhostCompareState(intent.enabled);
+            engine.setGhostCompare(intent.enabled);
+            reply(intent.enabled ? "Ghost mesh visible" : "Ghost mesh hidden");
+            break;
+          case "wake-slicer":
+            setWakeSlicerState((prev) => {
+              const next = { ...prev, enabled: intent.enabled };
+              engine.setWakeSlicer(next);
+              return next;
+            });
+            reply(intent.enabled ? "Wake slicer active" : "Wake slicer hidden");
+            break;
+          case "polar-sweep":
+            a.runPolarSweep();
             break;
           case "optimize":
-            actionsRef.current.triggerOptimize();
-            break;
-          case "slice":
-            actionsRef.current.toggleSlicer();
-            break;
-          case "export":
-            actionsRef.current.exportStl();
+            a.triggerOptimize();
             break;
           case "undo":
-            actionsRef.current.undo();
+            a.undo();
+            reply("Undone");
+            break;
+          case "redo":
+            a.redo();
+            reply("Redone");
             break;
           case "reset":
-            actionsRef.current.resetMesh();
+            a.resetMesh();
+            reply("Mesh reset");
             break;
+          case "photo":
+            a.captureSnapshot();
+            break;
+          case "spec-card":
+            void a.exportSpecCard();
+            break;
+          case "copy-link":
+            void a.copyShareLink();
+            break;
+          case "export-stl":
+            a.exportStl();
+            break;
+          case "export-glb":
+            void a.exportGlb();
+            break;
+          case "export-svg-ribs":
+            a.exportSvgRibs();
+            break;
+          case "save-slot":
+            void a.saveToVaultSlot(intent.slot);
+            break;
+          case "query": {
+            const m = metricsRef.current;
+            const diag = engine.getRenderDiagnostics();
+            const activeName = customModelRef.current
+              ? customModelRef.current.name
+              : PRESET_BY_ID[presetRef.current].name;
+            const answer =
+              intent.topic === "drag"
+                ? `Drag coefficient is ${m.dragCoefficient.toFixed(3)} Cd, creating ${m.dragForceNewtons.toFixed(2)} N of drag force in ${m.flowRegime.toLowerCase()} flow.`
+                : intent.topic === "lift"
+                  ? `Lift coefficient is ${(m.liftCoefficient ?? 0).toFixed(3)} Cl at ${windRef.current.angleOfAttackDeg}° angle of attack.`
+                  : intent.topic === "efficiency"
+                    ? `Glide efficiency is ${m.liftToDragRatio.toFixed(2)} L/D (Cd ${m.dragCoefficient.toFixed(3)} · Cl ${(m.liftCoefficient ?? 0).toFixed(3)}).`
+                    : intent.topic === "stability"
+                      ? `Stability score is ${Math.round(m.stabilityScore)}/100 — ${m.stabilityGrade} (${m.balanceScore.toFixed(0)}% balanced).`
+                      : intent.topic === "stall"
+                        ? `Current flow regime is ${m.flowRegime} with ${Math.round(m.turbulenceIndex)}% turbulence at ${windRef.current.angleOfAttackDeg}° AoA.`
+                        : intent.topic === "weight"
+                          ? `Estimated PLA print mass is ${m.massGrams.toFixed(1)} g across ${m.volumeCm3.toFixed(1)} cm³ volume.`
+                          : intent.topic === "print-time"
+                            ? `Estimated 3D print duration is ${formatDuration(m.printTimeMinutes)}.`
+                            : intent.topic === "model"
+                              ? `Active model is ${activeName} (${PRESET_BY_ID[presetRef.current].code}), ${m.triangleCount.toLocaleString()} triangles.`
+                              : intent.topic === "wind-info"
+                                ? `Wind tunnel is ${windRef.current.enabled ? `ON at ${windRef.current.speedKmh} km/h` : "OFF (Calm)"}, AoA ${windRef.current.angleOfAttackDeg}°, flow mode ${flowModeRef.current}.`
+                                : `Reynolds number is ${(diag.reynolds / 1000).toFixed(0)}k at Mach ${diag.mach.toFixed(2)}.`;
+            if (voiceAnswerTimerRef.current !== null) {
+              window.clearTimeout(voiceAnswerTimerRef.current);
+            }
+            const nextAnsId = ++voiceAnswerIdRef.current;
+            setVoiceAnswer({ id: nextAnsId, question: transcript, answer });
+            voiceAnswerTimerRef.current = window.setTimeout(() => {
+              setVoiceAnswer((curr) => (curr?.id === nextAnsId ? null : curr));
+            }, 6800);
+            break;
+          }
         }
       },
     });
@@ -1127,6 +1766,9 @@ export function useHoloForge() {
       }
       if (exportTimerRef.current !== null) {
         window.clearTimeout(exportTimerRef.current);
+      }
+      if (voiceAnswerTimerRef.current !== null) {
+        window.clearTimeout(voiceAnswerTimerRef.current);
       }
 
       voice.dispose();
@@ -1177,6 +1819,28 @@ export function useHoloForge() {
           event.preventDefault();
           actionsRef.current.toggleSymmetry();
           break;
+        case "x":
+          event.preventDefault();
+          actionsRef.current.toggleExploded();
+          break;
+        case "c":
+          event.preventDefault();
+          actionsRef.current.toggleCompare();
+          break;
+        case "[":
+          event.preventDefault();
+          actionsRef.current.updateBrush({
+            radius: Math.max(0.1, Number((brushRef.current.radius - 0.04).toFixed(2))),
+          });
+          audioRef.current?.playDetent((brushRef.current.radius - 0.1) / 0.65);
+          break;
+        case "]":
+          event.preventDefault();
+          actionsRef.current.updateBrush({
+            radius: Math.min(0.75, Number((brushRef.current.radius + 0.04).toFixed(2))),
+          });
+          audioRef.current?.playDetent((brushRef.current.radius - 0.1) / 0.65);
+          break;
         case "l":
           event.preventDefault();
           actionsRef.current.toggleSlicer();
@@ -1205,7 +1869,10 @@ export function useHoloForge() {
         case "2":
         case "3":
         case "4":
-        case "5": {
+        case "5":
+        case "6":
+        case "7":
+        case "8": {
           event.preventDefault();
           const index = Number(key) - 1;
           const match = PRESETS[index];
@@ -1249,6 +1916,17 @@ export function useHoloForge() {
     caliper,
     interactionMode,
     visualMode,
+    flowMode,
+    testMedium,
+    drsOpen,
+    lbmSolver,
+    cpProfile,
+    diagnostics,
+    vaultSlots,
+    exploded,
+    compareActive,
+    compareSplit,
+    ariaLiveMessage,
     brush,
     wind,
     slicer,
@@ -1271,8 +1949,11 @@ export function useHoloForge() {
     activeHands,
     voiceSupported,
     voiceStatus,
+    voiceLang,
+    voiceSpeaking,
     voiceMessage,
     voiceTranscript,
+    voiceAnswer,
     toast,
     exportSummary,
   };
@@ -1304,6 +1985,21 @@ export function useHoloForge() {
       importCadFile,
       setInteractionMode,
       setVisualMode,
+      setFlowMode,
+      toggleExploded,
+      toggleCompare,
+      setCompareSplit,
+      exportSpecCard,
+      copyShareLink,
+      playSliderDetent,
+      setTestMedium,
+      setDrsOpen,
+      toggleDrs,
+      exportObj,
+      exportGlb,
+      exportSvgRibs,
+      saveToVaultSlot,
+      loadFromVaultSlot,
       setTool,
       updateBrush,
       toggleSymmetry,
@@ -1323,6 +2019,7 @@ export function useHoloForge() {
       toggleMute,
       toggleFullscreen,
       togglePip,
+      setVoiceLang,
       toggleVoice,
     },
   };

@@ -244,21 +244,24 @@ export function createStudioEnvironmentMap(
   };
 
   if (mood === "arctic-studio") {
-    // High-key crisp icy-platinum aerospace laboratory softboxes
-    addLightformer(new PlaneGeometry(13.5, 3.2), "#f4faff", 3.5, [0.6, 7.2, 1.0]);
-    addLightformer(new RingGeometry(3.8, 5.0, 48), "#d2e9ff", 1.85, [0, 8.6, 0]);
-    addLightformer(new PlaneGeometry(9.6, 5.8), "#9cc8f8", 2.0, [-9.5, 2.8, 3.8], [0, 0.2, 0]);
-    addLightformer(new PlaneGeometry(10.8, 2.4), "#bce4ff", 2.85, [-2.4, 2.5, -9.2]);
-    addLightformer(new PlaneGeometry(7.2, 2.2), "#dff0ff", 2.2, [9.0, 2.4, -3.5]);
-    addLightformer(new CircleGeometry(3.4, 36), "#b4e0ff", 2.05, [0, -6.5, 0]);
+    // High-key crisp icy-platinum aerospace bay with slatted overhead light blades
+    addLightformer(new PlaneGeometry(14.0, 0.62), "#f6fbff", 4.6, [0.0, 7.4, 2.1]);
+    addLightformer(new PlaneGeometry(14.0, 0.56), "#e4f2ff", 4.1, [0.0, 7.4, 0.0]);
+    addLightformer(new PlaneGeometry(14.0, 0.52), "#cde6ff", 3.6, [0.0, 7.4, -2.1]);
+    addLightformer(new RingGeometry(3.8, 5.0, 48), "#d2e9ff", 1.75, [0, 8.6, 0]);
+    addLightformer(new PlaneGeometry(9.6, 5.8), "#9cc8f8", 1.9, [-9.5, 2.8, 3.8], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(10.8, 1.4), "#bce4ff", 3.0, [-2.4, 2.5, -9.2]);
+    addLightformer(new PlaneGeometry(7.2, 1.2), "#dff0ff", 2.4, [9.0, 2.4, -3.5]);
+    addLightformer(new CircleGeometry(3.4, 36), "#b4e0ff", 1.95, [0, -6.5, 0]);
   } else if (mood === "obsidian-noir") {
-    // Bugatti / F1 wind-tunnel negative-fill bay: razor linear overhead & horizon softbox blades
-    addLightformer(new PlaneGeometry(14.0, 1.15), "#fbf9f5", 4.8, [0.4, 7.4, 0.8]);
-    addLightformer(new PlaneGeometry(11.5, 0.65), "#e8eef7", 3.6, [0.0, 6.2, -3.2]);
-    addLightformer(new PlaneGeometry(10.8, 1.1), "#dce6f6", 3.4, [-2.6, 2.2, -9.4]);
-    addLightformer(new PlaneGeometry(7.8, 0.95), "#f2c68a", 2.85, [9.2, 1.9, -3.0]);
-    addLightformer(new PlaneGeometry(6.4, 1.8), "#6e8099", 0.9, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
-    addLightformer(new CircleGeometry(2.8, 36), "#d8ad74", 1.1, [0, -6.5, 0]);
+    // Porsche / F1 wind-tunnel negative-fill bay: slatted overhead light blades for crisp Liquid Chrome streaks
+    addLightformer(new PlaneGeometry(14.0, 0.52), "#fbf9f5", 5.2, [0.0, 7.6, 2.2]);
+    addLightformer(new PlaneGeometry(14.0, 0.48), "#eef4ff", 4.6, [0.0, 7.6, 0.0]);
+    addLightformer(new PlaneGeometry(14.0, 0.44), "#e8eef7", 3.9, [0.0, 7.6, -2.2]);
+    addLightformer(new PlaneGeometry(11.5, 0.58), "#dce6f6", 3.5, [-2.6, 2.2, -9.4]);
+    addLightformer(new PlaneGeometry(8.2, 0.72), "#f2c68a", 3.1, [9.2, 1.9, -3.0]);
+    addLightformer(new PlaneGeometry(6.4, 1.6), "#6e8099", 0.95, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
+    addLightformer(new CircleGeometry(2.8, 36), "#d8ad74", 1.15, [0, -6.5, 0]);
   } else if (mood === "sunset-atelier") {
     // Golden-hour Venetian copper overhead strip + magenta-rose horizon bounce + violet shadow cyclorama
     addLightformer(new PlaneGeometry(12.8, 2.6), "#ffe2c0", 3.4, [1.2, 7.0, 1.4]);
@@ -284,20 +287,23 @@ export function createStudioEnvironmentMap(
     addLightformer(new RingGeometry(3.6, 4.6, 48), "#7cecff", 1.6, [0, 8.6, 0]);
     addLightformer(new CircleGeometry(3.2, 36), "#4ae4ff", 2.15, [0, -6.5, 0]);
   } else if (mood === "deep-space") {
-    // High-contrast orbital solar key with cold lunar-blue rim strips and near-black deep void
-    addLightformer(new PlaneGeometry(10.5, 1.6), "#ffffff", 4.1, [2.2, 7.6, 2.0]);
-    addLightformer(new PlaneGeometry(9.6, 1.1), "#9ec0ff", 2.95, [-3.0, 2.6, -9.5]);
-    addLightformer(new PlaneGeometry(5.8, 0.9), "#d6e6ff", 2.4, [9.4, 1.8, -3.5]);
+    // High-contrast orbital solar blades with cold lunar-blue rim strips and near-black deep void
+    addLightformer(new PlaneGeometry(13.2, 0.42), "#ffffff", 5.2, [1.2, 7.6, 1.6]);
+    addLightformer(new PlaneGeometry(12.2, 0.36), "#dceaff", 4.3, [0.6, 7.6, -1.4]);
+    addLightformer(new PlaneGeometry(9.6, 0.9), "#9ec0ff", 3.15, [-3.0, 2.6, -9.5]);
+    addLightformer(new PlaneGeometry(5.8, 0.72), "#d6e6ff", 2.6, [9.4, 1.8, -3.5]);
     addLightformer(new PlaneGeometry(4.5, 2.0), "#465e94", 0.65, [-9.8, 2.2, 4.0], [0, 0.2, 0]);
     addLightformer(new CircleGeometry(2.3, 36), "#a6c8ff", 1.45, [0, -6.5, 0]);
   } else {
-    // Golden Atelier (default): warm champagne overhead strips + cool cyclorama contrast
-    addLightformer(new PlaneGeometry(12.5, 2.8), "#fff6e8", 3.2, [0.8, 7.2, 1.2]);
-    addLightformer(new RingGeometry(3.8, 4.9, 48), "#f7e4c6", 1.55, [0, 8.6, 0]);
-    addLightformer(new PlaneGeometry(9.0, 5.5), "#cddcf2", 1.65, [-9.5, 2.8, 3.8], [0, 0.2, 0]);
-    addLightformer(new PlaneGeometry(10.5, 2.2), "#f6c87a", 2.65, [-2.5, 2.4, -9.2]);
-    addLightformer(new PlaneGeometry(6.8, 2.0), "#f0b86e", 2.05, [9.0, 2.2, -3.5]);
-    addLightformer(new CircleGeometry(3.2, 36), "#ffdca0", 1.95, [0, -6.5, 0]);
+    // Golden Atelier: warm champagne slatted overhead blades + cool cyclorama contrast
+    addLightformer(new PlaneGeometry(13.6, 0.56), "#fff5e2", 4.6, [0.4, 7.3, 2.0]);
+    addLightformer(new PlaneGeometry(13.6, 0.5), "#ffe8c6", 4.1, [0.4, 7.3, 0.0]);
+    addLightformer(new PlaneGeometry(13.6, 0.46), "#f6d8aa", 3.5, [0.4, 7.3, -2.0]);
+    addLightformer(new RingGeometry(3.8, 4.9, 48), "#f7e4c6", 1.5, [0, 8.6, 0]);
+    addLightformer(new PlaneGeometry(9.0, 5.5), "#cddcf2", 1.55, [-9.5, 2.8, 3.8], [0, 0.2, 0]);
+    addLightformer(new PlaneGeometry(10.5, 1.3), "#f6c87a", 2.85, [-2.5, 2.4, -9.2]);
+    addLightformer(new PlaneGeometry(6.8, 1.1), "#f0b86e", 2.25, [9.0, 2.2, -3.5]);
+    addLightformer(new CircleGeometry(3.2, 36), "#ffdca0", 1.85, [0, -6.5, 0]);
   }
 
   const pmrem = new PMREMGenerator(renderer);

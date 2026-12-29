@@ -10,10 +10,13 @@ import {
   AlignHorizontalJustifyCenter,
   Camera,
   CircleDot,
+  Columns2,
+  FileImage,
   Flame,
   FlipHorizontal2,
   Ghost,
   Layers,
+  Link2,
   Minus,
   MoveUpRight,
   RotateCcw,
@@ -38,7 +41,9 @@ import {
   SCULPT_TOOLS,
   STAGE_STYLES,
   STUDIO_MOODS,
+  TEST_MEDIUMS,
 } from "../constants";
+import type { ChordPressureSample, LbmSolver } from "../engine/LbmSolver";
 import type {
   AeroChallengeEvaluation,
   AeroMetricsSnapshot,
@@ -48,6 +53,7 @@ import type {
   CameraPresetId,
   ControlTab,
   CustomModelMeta,
+  FlowVizMode,
   OpticalFinishId,
   PolarSweepResult,
   SculptTool,
@@ -55,11 +61,15 @@ import type {
   StageStyleId,
   StudioCustomSurface,
   StudioMoodId,
+  TestMediumId,
   VisualMode,
   WakeSlicerSettings,
   WindSettings,
 } from "../types";
+import type { VaultEntry, VaultSlotId } from "../utils/designVault";
+import { CfdSliceCanvas } from "./CfdSliceCanvas";
 import { PolarCurveChart } from "./PolarCurveChart";
+import { PressureCurveChart } from "./PressureCurveChart";
 import {
   DRAWER_SPRING,
   SpotlightPanel,
@@ -74,6 +84,9 @@ interface ControlWingProps {
   brush: BrushSettings;
   visualMode: VisualMode;
   wind: WindSettings;
+  flowMode: FlowVizMode;
+  exploded: boolean;
+  compareActive: boolean;
   slicer: SlicerSettings;
   wakeSlicer: WakeSlicerSettings;
   ghostCompare: boolean;
@@ -122,6 +135,26 @@ interface ControlWingProps {
   onCaptureSnapshot: () => void;
   onRecordTurntableClip: () => void;
   onTriggerOptimize: () => void;
+  onSetFlowMode: (mode: FlowVizMode) => void;
+  onToggleExploded: () => void;
+  onToggleCompare: () => void;
+  onExportSpecCard: () => void;
+  onCopyShareLink: () => void;
+  onExportObj: () => void;
+  onExportGlb: () => void;
+  onExportSvgRibs: () => void;
+  onSetTestMedium: (medium: TestMediumId) => void;
+  onToggleDrs: () => void;
+  onSaveVaultSlot: (slot: VaultSlotId) => void;
+  onLoadVaultSlot: (slot: VaultSlotId) => void;
+  testMedium: TestMediumId;
+  drsOpen: boolean;
+  lbmSolver: LbmSolver | null;
+  cpProfile: readonly ChordPressureSample[];
+  reynoldsLabel: string;
+  machLabel: string;
+  vaultSlots: Partial<Record<VaultSlotId, VaultEntry>>;
+  onSliderDetent?: (norm01: number) => void;
 }
 
 const TOOL_ICONS: Record<SculptTool, typeof MoveUpRight> = {
@@ -152,6 +185,9 @@ export function ControlWing({
   brush,
   visualMode,
   wind,
+  flowMode,
+  exploded,
+  compareActive,
   slicer,
   wakeSlicer,
   ghostCompare,
@@ -200,6 +236,26 @@ export function ControlWing({
   onCaptureSnapshot,
   onRecordTurntableClip,
   onTriggerOptimize,
+  onSetFlowMode,
+  onToggleExploded,
+  onToggleCompare,
+  onExportSpecCard,
+  onCopyShareLink,
+  onExportObj,
+  onExportGlb,
+  onExportSvgRibs,
+  onSetTestMedium,
+  onToggleDrs,
+  onSaveVaultSlot,
+  onLoadVaultSlot,
+  testMedium,
+  drsOpen,
+  lbmSolver,
+  cpProfile,
+  reynoldsLabel,
+  machLabel,
+  vaultSlots,
+  onSliderDetent,
 }: ControlWingProps) {
   const prefersReduced = useReducedMotion();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -592,6 +648,8 @@ export function ControlWing({
                         onChange={onSetSlicerLayer}
                         ariaLabel="Slicer Layer Height"
                         accentColor="rgba(229, 154, 60, 0.92)"
+                        ticks={[25, 50, 75]}
+                        onDetent={onSliderDetent}
                       />
                     </div>
                   </motion.div>
@@ -681,6 +739,8 @@ export function ControlWing({
                     accentColor={
                       wind.enabled ? "rgba(62, 201, 138, 0.9)" : undefined
                     }
+                    ticks={[100, 150, 200, 250]}
+                    onDetent={onSliderDetent}
                   />
                 </div>
 
@@ -702,7 +762,65 @@ export function ControlWing({
                     value={wind.angleOfAttackDeg}
                     onChange={(v) => onUpdateWind({ angleOfAttackDeg: v })}
                     ariaLabel="Angle of Attack"
+                    ticks={
+                      polarSweep
+                        ? [-10, 0, polarSweep.optimalAoA, 10]
+                        : [-10, 0, 10]
+                    }
+                    onDetent={onSliderDetent}
                   />
+                </div>
+
+                {/* Flow Streamline Visualization Mode */}
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-sans font-semibold uppercase tracking-[0.1em] text-[#7A8599]">
+                      Flow Mode
+                    </span>
+                    <span className="font-mono text-[#9AA6B8] capitalize">
+                      {flowMode}
+                    </span>
+                  </div>
+                  <LayoutGroup id="wind-flow-mode">
+                    <div
+                      className="grid grid-cols-3 gap-1 rounded-xl p-1 titanium-recess"
+                      role="group"
+                      aria-label="Flow Visualization Mode"
+                    >
+                      {(
+                        [
+                          { id: "vapor", label: "Vapor" },
+                          { id: "speed", label: "Speed" },
+                          { id: "vortex", label: "Vortex" },
+                        ] as const
+                      ).map((mode) => {
+                        const active = flowMode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => onSetFlowMode(mode.id)}
+                            className={`relative rounded-[8px] py-1 font-sans text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                              active
+                                ? "text-[#F2F5FA]"
+                                : "text-[#8A97AA] hover:text-[#DCE6F2]"
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="flow-mode-pill"
+                                transition={STUDIO_SPRING}
+                                className="absolute inset-0 rounded-[8px] titanium-carriage"
+                              >
+                                <span className="absolute inset-x-2.5 top-0 h-[1.5px] rounded-full bg-[#E59A3C]" />
+                              </motion.span>
+                            )}
+                            <span className="relative z-10">{mode.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </LayoutGroup>
                 </div>
 
                 <AnimatePresence initial={false}>
@@ -832,7 +950,89 @@ export function ControlWing({
                   <Ghost className="h-3 w-3 shrink-0" />
                   <span>Ghost Mesh</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleCompare}
+                  title="Live split-screen compare (C)"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 font-sans text-[10.5px] font-medium whitespace-nowrap transition ${
+                    compareActive
+                      ? "border-[#E59A3C]/55 bg-[#E59A3C]/14 text-[#FDE68A]"
+                      : "border-white/[0.08] bg-[#080A0E] text-[#8A97AA] hover:border-white/[0.18] hover:text-[#DCE6F2]"
+                  }`}
+                >
+                  <Columns2 className="h-3 w-3 shrink-0" />
+                  <span>Compare (C)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleExploded}
+                  title="Explode outer shell from internal ribs (X)"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 font-sans text-[10.5px] font-medium whitespace-nowrap transition ${
+                    exploded
+                      ? "border-[#E59A3C]/55 bg-[#E59A3C]/14 text-[#FDE68A]"
+                      : "border-white/[0.08] bg-[#080A0E] text-[#8A97AA] hover:border-white/[0.18] hover:text-[#DCE6F2]"
+                  }`}
+                >
+                  <Layers className="h-3 w-3 shrink-0" />
+                  <span>Explode (X)</span>
+                </button>
               </div>
+
+              {/* Active DRS Flap & Ambient Fluid Medium (Reynolds / Hydrofoil) */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-sans text-[10px] font-semibold uppercase tracking-[0.1em] text-[#7A8599]">
+                    Test Medium
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onToggleDrs}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[9.5px] font-medium transition ${
+                      drsOpen
+                        ? "border-[#E59A3C]/60 bg-[#E59A3C]/18 text-[#FDE68A]"
+                        : "border-white/[0.10] bg-[#080A0E] text-[#8A97AA] hover:text-[#DCE6F2]"
+                    }`}
+                  >
+                    {drsOpen ? "DRS OPEN" : "DRS CLOSED"}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {TEST_MEDIUMS.map((m) => {
+                    const active = testMedium === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onSetTestMedium(m.id)}
+                        title={m.label}
+                        className={`rounded-lg border px-2 py-1 font-mono text-[9.5px] transition ${
+                          active
+                            ? "border-[#E59A3C]/55 bg-[#161B24] text-[#F8FAFC]"
+                            : "border-white/[0.07] bg-[#080A0E] text-[#8A97AA] hover:border-white/[0.16]"
+                        }`}
+                      >
+                        {m.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live 2D D2Q9 LBM CFD Vorticity Canvas + Virtual Wake Probe FFT */}
+              <CfdSliceCanvas
+                solver={lbmSolver}
+                active={open && activeTab === "aero"}
+                speedKmh={wind.speedKmh}
+                aoaDeg={wind.angleOfAttackDeg}
+                drsOpen={drsOpen}
+                reynoldsLabel={reynoldsLabel}
+                machLabel={machLabel}
+              />
+
+              {/* Aerospace Chordwise Cp Pressure Distribution */}
+              <PressureCurveChart samples={cpProfile} />
 
               {wakeSlicer.enabled && (
                 <div className="pt-1">
@@ -1073,8 +1273,11 @@ export function ControlWing({
                       }`}
                     >
                       <span
-                        className="h-4 w-4 shrink-0 rounded-md border border-white/25 shadow-inner"
-                        style={{ background: finish.swatch }}
+                        className="h-[18px] w-[18px] shrink-0 rounded-full border border-white/25 shadow-[inset_0_-2px_4px_rgba(0,0,0,0.45),0_2px_6px_rgba(0,0,0,0.5)]"
+                        style={{
+                          borderRadius: "9999px",
+                          background: `radial-gradient(circle at 30% 26%, rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.12) 28%, rgba(0,0,0,0) 58%), ${finish.swatch}`,
+                        }}
                       />
                       <span className="min-w-0 flex-1 font-sans text-[10.5px] font-semibold leading-tight truncate">
                         {finish.shortLabel}
@@ -1294,8 +1497,10 @@ export function ControlWing({
                       }`}
                     >
                       <span
-                        className="h-3 w-3 shrink-0 rounded-full border border-white/30 shadow-inner"
-                        style={{ background: mood.swatch }}
+                        className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25 shadow-[inset_0_-1.5px_3px_rgba(0,0,0,0.45)]"
+                        style={{
+                          background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0) 50%), ${mood.swatch}`,
+                        }}
                       />
                       <span className="font-sans text-[10.5px] font-medium truncate">
                         {isSpanFull ? mood.label : mood.shortLabel}
@@ -1422,6 +1627,96 @@ export function ControlWing({
                   <Video className="h-3.5 w-3.5 text-[#E59A3C]" />
                   <span>{isRecordingClip ? "Rec 5s…" : "5s Reel"}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={onExportSpecCard}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#0C1018] px-2.5 py-2 font-sans text-[11px] font-medium text-[#E2E8F0] hover:border-[#E59A3C]/55 hover:text-[#F8FAFC] transition whitespace-nowrap"
+                >
+                  <FileImage className="h-3.5 w-3.5 text-[#E59A3C]" />
+                  <span>Spec Card</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCopyShareLink}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#0C1018] px-2.5 py-2 font-sans text-[11px] font-medium text-[#E2E8F0] hover:border-[#E59A3C]/55 hover:text-[#F8FAFC] transition whitespace-nowrap"
+                >
+                  <Link2 className="h-3.5 w-3.5 text-[#E59A3C]" />
+                  <span>Copy Link</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExportGlb}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#0C1018] px-2.5 py-2 font-sans text-[11px] font-medium text-[#E2E8F0] hover:border-[#E59A3C]/55 hover:text-[#F8FAFC] transition whitespace-nowrap"
+                >
+                  <span>GLB 3D</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExportObj}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#0C1018] px-2.5 py-2 font-sans text-[11px] font-medium text-[#E2E8F0] hover:border-[#E59A3C]/55 hover:text-[#F8FAFC] transition whitespace-nowrap"
+                >
+                  <span>OBJ Mesh</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExportSvgRibs}
+                  className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-[#E59A3C]/35 bg-[#E59A3C]/10 px-2.5 py-2 font-sans text-[11px] font-medium text-[#FDE68A] hover:border-[#E59A3C]/65 transition whitespace-nowrap"
+                >
+                  <span>Laser-Cut Rib Sheet (SVG)</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Local IndexedDB Design Vault Slots (A / B / C) */}
+            <section className="space-y-2 border-t border-white/[0.075] pt-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-sans text-[11px] font-semibold uppercase tracking-[0.12em] text-[#D2DAE6]">
+                  Design Vault
+                </h2>
+                <span className="font-mono text-[9.5px] text-[#8A97AA]">
+                  Local A/B/C
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(["A", "B", "C"] as const).map((slot) => {
+                  const entry = vaultSlots[slot];
+                  return (
+                    <div
+                      key={slot}
+                      className="rounded-xl border border-white/[0.08] bg-[#080A0E] p-1.5 space-y-1 text-center"
+                    >
+                      <div className="font-mono text-[10px] font-semibold text-[#F8FAFC]">
+                        Slot {slot}
+                      </div>
+                      <div className="font-mono text-[9px] text-[#8A97AA] tabular-nums">
+                        {entry ? `${entry.liftToDrag.toFixed(2)} L/D` : "Empty"}
+                      </div>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onSaveVaultSlot(slot)}
+                          className="flex-1 rounded bg-white/[0.08] py-0.5 font-sans text-[9px] font-medium text-[#DCE6F2] hover:bg-[#E59A3C]/25"
+                        >
+                          Save
+                        </button>
+                        {entry && (
+                          <button
+                            type="button"
+                            onClick={() => onLoadVaultSlot(slot)}
+                            className="flex-1 rounded bg-[#E59A3C]/20 py-0.5 font-sans text-[9px] font-medium text-[#FDE68A] hover:bg-[#E59A3C]/35"
+                          >
+                            Load
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           </div>

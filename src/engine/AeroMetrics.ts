@@ -32,6 +32,8 @@ export interface AeroInput {
   speedKmh?: number;
   /** Angle of attack in degrees (used for stall separation turbulence). */
   angleOfAttackDeg?: number;
+  /** Ambient fluid density in kg/m³ (defaults to Sea Level air 1.225). */
+  densityKgM3?: number;
 }
 
 export function classifyFlowRegime(turbulenceIndex: number): FlowRegime {
@@ -93,6 +95,7 @@ export class AeroMetrics {
       displayScale = 1,
       speedKmh = 120,
       angleOfAttackDeg = 3,
+      densityKgM3 = AIR_DENSITY_KG_M3,
     } = input;
 
     const positionAttribute = geometry.getAttribute("position");
@@ -285,7 +288,7 @@ export class AeroMetrics {
     const velocityMs = Math.max(0, speedKmh) / 3.6;
     const frontalAreaM2 = frontalAreaCm2 / 10000;
     const dragForceNewtons =
-      0.5 * AIR_DENSITY_KG_M3 * velocityMs * velocityMs * dragCoefficient * frontalAreaM2;
+      0.5 * densityKgM3 * velocityMs * velocityMs * dragCoefficient * frontalAreaM2;
 
     // Aerodynamic stability score (0-100): calibrated so every untouched default preset
     // starts as a rock-solid perfect baseline (98%) and degrades smoothly as sculpting

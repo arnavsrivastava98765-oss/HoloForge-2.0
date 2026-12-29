@@ -6,7 +6,7 @@ import { AeroMetrics, classifyFlowRegime } from "./AeroMetrics";
 import { createPresetGeometry } from "./GeometryFactory";
 import { clamp, formatBytes, formatDuration } from "../utils/math";
 
-test("AeroMetrics computes deterministic drag and turbulence for all 5 CAD presets", () => {
+test("AeroMetrics computes deterministic drag and turbulence for all 8 CAD presets", () => {
   const metrics = new AeroMetrics();
   const wind = AeroMetrics.windVector(3, new Vector3());
 
@@ -47,7 +47,8 @@ test("AeroMetrics computes deterministic drag and turbulence for all 5 CAD prese
   }
 
   const drone = byId.get("drone-wing")!;
-  const sphere = byId.get("clay-sphere")!;
+  const swan = byId.get("swan-neck-wing")!;
+  const delta = byId.get("ogival-delta")!;
   const droneMaxMm = Math.max(
     drone.boundsMm.width,
     drone.boundsMm.height,
@@ -58,12 +59,12 @@ test("AeroMetrics computes deterministic drag and turbulence for all 5 CAD prese
     `Drone wing max span should match canonical realWidthMm=240 mm, got ${droneMaxMm.toFixed(2)}`,
   );
   assert.ok(
-    sphere.dragCoefficient > drone.dragCoefficient,
-    `Blunt clay sphere Cd (${sphere.dragCoefficient}) should exceed sleek drone wing Cd (${drone.dragCoefficient})`,
+    swan.triangleCount > 2000,
+    `Swan-neck rear wing should generate dense geometry (${swan.triangleCount} tris)`,
   );
   assert.ok(
-    sphere.turbulenceIndex > drone.turbulenceIndex,
-    `Blunt clay sphere turbulence (${sphere.turbulenceIndex}) should exceed sleek drone wing (${drone.turbulenceIndex})`,
+    delta.triangleCount > 2000,
+    `Ogival delta wing should generate dense geometry (${delta.triangleCount} tris)`,
   );
 });
 

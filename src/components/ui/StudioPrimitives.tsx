@@ -261,6 +261,10 @@ interface StudioSliderProps {
   onChange: (value: number) => void;
   ariaLabel: string;
   accentColor?: string;
+  /** Optional raw-value positions where calibrated hairline detent ticks render. */
+  ticks?: readonly number[];
+  /** Optional tactile audio tick callback fired on value change. */
+  onDetent?: (norm01: number) => void;
 }
 
 export function StudioSlider({
@@ -271,6 +275,8 @@ export function StudioSlider({
   onChange,
   ariaLabel,
   accentColor,
+  ticks,
+  onDetent,
 }: StudioSliderProps) {
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   const clampedPct = Math.min(100, Math.max(0, pct));
@@ -285,15 +291,36 @@ export function StudioSlider({
 
   return (
     <div className="relative flex h-5 items-center">
+      {ticks && ticks.length > 0 && (
+        <div className="pointer-events-none absolute inset-x-1.5 top-1/2 -translate-y-1/2 flex" aria-hidden="true">
+          {ticks.map((tick) => {
+            const tp = max > min ? ((tick - min) / (max - min)) * 100 : 0;
+            if (tp < 0 || tp > 100) return null;
+            return (
+              <span
+                key={tick}
+                className="absolute h-2 w-px -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/30"
+                style={{ left: `${tp}%` }}
+              />
+            );
+          })}
+        </div>
+      )}
       <input
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          onChange(next);
+          if (onDetent && max > min) {
+            onDetent((next - min) / (max - min));
+          }
+        }}
         style={style}
-        className="w-full stark-slider"
+        className="w-full stark-slider relative z-10"
         aria-label={ariaLabel}
       />
     </div>
